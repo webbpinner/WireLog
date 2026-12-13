@@ -5,6 +5,9 @@ to the end of November 2026), cruises in it, and casts with their logged reading
 
     winches      Hydro, Trawl, Deep Tow and Portable, each with a tension member, a sheave
                  train and a load cell; plus a spare block, a spare load pin and a spare 322 EM
+    loggers      a UDP stream for each winch: Hydro, Trawl and Deep Tow are LCI-90s sharing port
+                 5001 as device IDs 2, 3 and 4; the Portable winch's, on port 5002, is disabled
+                 while it's unrigged
     history      the hydro wire kinks on a cruise, is cut back, then retired and replaced; the
                  deep tow winch goes out for a level-wind rebuild; the portable winch goes ashore
                  each winter; the hydro load pin goes to the cal lab while the spare stands in;
@@ -17,11 +20,22 @@ to the end of November 2026), cruises in it, and casts with their logged reading
                  unnamed), each with 1 Hz readings (payout, speed, tension) in winch_data, and its max
                  tension, payout and the rest worked out by end of cast as for a real cast
 
-What it makes is listed in persistent/seed_demo_records.json; --clean deletes exactly that
-(and the seeded winches' readings in MySQL). It won't seed twice: clean first.
+What it makes is listed in persistent/seed_demo_records.json; --clean deletes exactly that,
+and every cast and reading of the seeded winches (those the logger made from a simulated feed
+too). It won't seed twice: clean first.
 
     docker compose exec web python manage.py seed_demo            # about a minute
     docker compose exec web python manage.py seed_demo --clean
+
+To see the shared port live, feed it with a simulator per winch, each as its LCI-90's device
+ID (the ids are the seeded winches', from the winch pages; the hydro winch starts and ends its
+own casts as Winch Wench):
+
+    for w in "<hydro id> 2 800" "<trawl id> 3 300" "<deep tow id> 4 500"; do set -- $w
+      docker compose run -d --rm --no-deps --name wirelog-sim-$2 web python -u manage.py \
+          simulate_winch --winch $1 --port 5001 --device-id $2 --depth $3 --rate 2
+    done
+    docker stop wirelog-sim-2 wirelog-sim-3 wirelog-sim-4
 """
 
 import json
@@ -34,12 +48,13 @@ import mysql.connector
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 
 from wwdb import equipment_state as es
 from wwdb.models import (
     Breaktest, Calibration, CalibrationVerification, Cast, Cruise, CutbackRetermination,
     DeploymentType, FactorOfSafety, LoadCell, LoadCellMove, Lubrication, LubricationType, Sheave,
-    SheaveMove, TensionCalibration, TensionVerification, TerminationType, Winch, WinchMove,
+    SheaveMove, TensionCalibration, TensionVerification, TerminationType, UDPStream, Winch, WinchMove,
     WinchOperator, Wire, WireLocation, WireRopeData,
 )
 
@@ -50,7 +65,8 @@ KINDS = [
     ('casts', Cast), ('calibrations', Calibration), ('lubrications', Lubrication),
     ('break_tests', Breaktest), ('cutbacks', CutbackRetermination), ('wire_moves', WireLocation),
     ('load_cell_moves', LoadCellMove), ('load_cells', LoadCell), ('sheave_moves', SheaveMove),
-    ('sheaves', Sheave), ('winch_moves', WinchMove), ('wires', Wire), ('winches', Winch),
+    ('sheaves', Sheave), ('winch_moves', WinchMove), ('udp_streams', UDPStream), ('wires', Wire),
+    ('winches', Winch),
     ('cruises', Cruise), ('operators', WinchOperator), ('deployment_types', DeploymentType),
     ('wire_types', WireRopeData), ('factors_of_safety', FactorOfSafety),
     ('termination_types', TerminationType), ('lubrication_types', LubricationType),
@@ -206,6 +222,8 @@ class Seeder:
                               serial_number='DY-15022', tension_display_rate=5),
         }
 
+        self.streams()
+
         def wire(nsfid, r, f, acquired, serial, notes=''):
             return self.keep('wires', Wire.objects.create(
                 wirerope=rope[r], factorofsafety=fos[f], nsfid=nsfid, manufacturerid=serial, dateacquired=acquired,
@@ -254,6 +272,22 @@ class Seeder:
         # Every move, test and record in date order, so the order entered matches the dates.
         for day, _, action in sorted(self.events, key=lambda e: (e[0], e[1])):
             action()
+
+    # Each winch's LCI-90: (winch, port, device ID, enabled). Three broadcast to one port.
+    STREAMS = [('hydro', 5001, '2', True), ('trawl', 5001, '3', True), ('deeptow', 5001, '4', True),
+               ('portable', 5002, '5', False)]
+
+    def streams(self):
+        """A UDP stream for each winch, held to the forms' rules for sharing a port."""
+        from wwdb.forms import UDPStreamForm
+        for key, port, device_id, enabled in self.STREAMS:
+            if enabled:
+                UDPStreamForm.check_shared_port(
+                    list(UDPStream.objects.filter(enabled=True, listen_address='0.0.0.0', port=port)),
+                    'lci90', device_id)
+            self.keep('udp_streams', UDPStream.objects.create(
+                winch=self.winch[key], listen_address='0.0.0.0', port=port, enabled=enabled,
+                message_format='lci90', device_id=device_id))
 
     def at(self, day, action):
         self.events.append((day, len(self.events), action))
@@ -748,7 +782,10 @@ class Command(BaseCommand):
                 if model is Calibration:
                     for points in (TensionVerification, TensionCalibration, CalibrationVerification):
                         points.objects.filter(calibration__in=pks).delete()
-                count = model.objects.filter(pk__in=pks).delete()[0]
+                found = model.objects.filter(pk__in=pks)
+                if model is Cast:  # and the casts made on the seeded winches since
+                    found = Cast.objects.filter(Q(pk__in=pks) | Q(winch__in=records.get('winches', [])))
+                count = found.delete()[0]
                 self.stdout.write(f'Deleted {count} {kind.replace("_", " ")}.')
         if records.get('winches'):
             conn = mysql.connector.connect(**settings.WINCH_DATA_DB)
