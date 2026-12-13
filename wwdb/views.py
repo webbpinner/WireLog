@@ -360,6 +360,28 @@ def sheavemove_edit(request, pk):
                       reverse('sheavedetail', args=[move.sheave_id]), instance=move)
 
 
+@require_POST
+def sheave_swap(request, winch_id):
+    """The winch page's ↑ and ↓: swap a sheave with the one before (up) or after (down) it in
+    the winch's sheave train, as of today. Both moves are saved together."""
+    winch = get_object_or_404(Winch, pk=winch_id)
+    train = winch.sheave_train()
+    index = next((i for i, s in enumerate(train) if str(s.pk) == request.POST.get('sheave', '')), None)
+    step = {'up': -1, 'down': 1}.get(request.POST.get('direction'))
+    if index is None or step is None or not 0 <= index + step < len(train):
+        messages.error(request, "That sheave can't move that way: the sheave train has changed. Try again.")
+        return redirect('winchdetail', winch.pk)
+    sheave, other = train[index], train[index + step]
+    today = date.today()
+    with transaction.atomic():
+        for moving, position, partner in ((sheave, other.position, other), (other, sheave.position, sheave)):
+            SheaveMove.objects.create(sheave=moving, winch=winch, position=position, date=today,
+                                      enteredby=request.user, notes=f'Swapped with {partner}.')
+    messages.success(request, f'Swapped {sheave} (now position {other.position}) and {other} '
+                              f'(now position {sheave.position}).')
+    return redirect('winchdetail', winch.pk)
+
+
 @require_http_methods(['POST', 'DELETE'])
 def sheavemove_delete(request, pk):
     return admin_table_delete(request, SheaveMove, pk, 'sheave move')

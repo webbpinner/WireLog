@@ -82,6 +82,7 @@ urlpatterns = [
     path('configuration/load-cells/moves/<int:pk>/delete/', views.loadcellmove_delete, name='loadcellmove_delete'),
     path('configuration/sheaves/moves/<int:pk>/edit/', views.sheavemove_edit, name='sheavemove_edit'),
     path('configuration/sheaves/moves/<int:pk>/delete/', views.sheavemove_delete, name='sheavemove_delete'),
+    path('configuration/winches/<int:winch_id>/sheaves/swap/', views.sheave_swap, name='sheave_swap'),
 
     #URLS related to inventories 
     path('inventories/wire/<int:pk>/wiredetail/', views.wiredetail, name='wiredetail'),

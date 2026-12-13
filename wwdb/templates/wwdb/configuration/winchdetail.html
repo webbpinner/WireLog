@@ -198,7 +198,18 @@ One winch: its details, UDP streams and logging settings together
                         <td>{{ sheave.tread_diameter|floatformat:"-3" }} in</td>
                         <td>{% if sheave.groove_width %}{{ sheave.groove_width|floatformat:"-3" }} in{% else %}—{% endif %}</td>
                         <td>{% if sheave.d_ratio %}{{ sheave.d_ratio|floatformat:1 }}{% elif wire %}<span class="text-muted small">needs the wire type's diameter</span>{% else %}<span class="text-muted small">no wire on the drum</span>{% endif %}</td>
-                        <td class="actions-col">
+                        <td class="actions-col text-nowrap">
+                            {# Swap with the sheave before or after it, as of today (views.sheave_swap) #}
+                            <form method="post" action="{% url 'sheave_swap' winch.pk %}" class="d-inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="sheave" value="{{ sheave.pk }}">
+                                <button type="submit" name="direction" value="up" class="btn btn-outline-secondary btn-sm"
+                                        title="Swap with the sheave before it" aria-label="Swap {{ sheave }} with the sheave before it"
+                                        {% if forloop.first %}disabled{% endif %}><i class="bi bi-arrow-up" aria-hidden="true"></i></button>
+                                <button type="submit" name="direction" value="down" class="btn btn-outline-secondary btn-sm"
+                                        title="Swap with the sheave after it" aria-label="Swap {{ sheave }} with the sheave after it"
+                                        {% if forloop.last %}disabled{% endif %}><i class="bi bi-arrow-down" aria-hidden="true"></i></button>
+                            </form>
                             <a class="btn btn-outline-secondary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;winch={{ winch.pk }}&amp;remove=1">Remove</a>
                         </td>
                     </tr>

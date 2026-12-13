@@ -4404,6 +4404,44 @@ class SheaveInsertTests(TestCase):
         self.assertContains(response, 'Move it first, or choose another position.')
 
 
+class SheaveSwapTests(TestCase):
+    """The winch page's arrows swap a sheave with its neighbour in the train, as of today."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        self.winch = Winch.objects.create(name='CTD Winch')
+        self.block = Sheave.objects.create(name='A-frame block', tread_diameter=24)
+        self.fairlead = Sheave.objects.create(name='Fairlead', tread_diameter=18)
+        self.roller = Sheave.objects.create(name='Roller', tread_diameter=12)
+        for sheave, position in ((self.block, 1), (self.fairlead, 2), (self.roller, 4)):
+            SheaveMove.objects.create(sheave=sheave, winch=self.winch, position=position, date=date(2026, 6, 1))
+        self.url = reverse('sheave_swap', args=[self.winch.pk])
+
+    def train(self, when=None):
+        return [(s.name, s.position) for s in self.winch.sheave_train(when)]
+
+    def test_arrows_swap_neighbours_and_keep_their_positions(self):
+        page = self.client.get(reverse('winchdetail', args=[self.winch.pk])).content.decode()
+        self.assertIn('aria-label="Swap A-frame block with the sheave before it"\n                                        disabled', page)
+        response = self.client.post(self.url, {'sheave': self.block.pk, 'direction': 'down'}, follow=True)
+        self.assertContains(response, 'Swapped A-frame block (now position 2) and Fairlead (now position 1).')
+        self.assertEqual(self.train(), [('Fairlead', 1), ('A-frame block', 2), ('Roller', 4)])
+        # A gap in the numbering is kept: the roller and the block swap 2 and 4
+        self.client.post(self.url, {'sheave': self.roller.pk, 'direction': 'up'})
+        self.assertEqual(self.train(), [('Fairlead', 1), ('Roller', 2), ('A-frame block', 4)])
+        self.assertEqual(self.block.current_move.notes, 'Swapped with Roller.')
+        self.assertEqual(self.block.current_move.date, date.today())
+        self.assertEqual(self.train(date(2026, 6, 2)), [('A-frame block', 1), ('Fairlead', 2), ('Roller', 4)])
+
+    def test_nothing_before_the_first_or_after_the_last(self):
+        before = SheaveMove.objects.count()
+        response = self.client.post(self.url, {'sheave': self.block.pk, 'direction': 'up'}, follow=True)
+        self.assertContains(response, "That sheave can&#x27;t move that way")
+        self.client.post(self.url, {'sheave': self.roller.pk, 'direction': 'down'})
+        self.assertEqual(SheaveMove.objects.count(), before)
+        self.assertEqual(self.client.get(self.url).status_code, 405)
+
+
 class LoadCellMigrationTests(TransactionTestCase):
     """Migration 0040 gives each winch a load cell, with its calibrations (#26)."""
 
