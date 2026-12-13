@@ -1,3 +1,4 @@
-{# Errors about the form as a whole (or a formset's, as errors=), above its fields: one line each, no bullets. #}
+{% comment %}Errors about the form as a whole (or a formset's, as errors=), above its fields: one line each, no bullets.
+A move form asking to confirm the moves it will save (pending_moves.html) has no other error: that list says it.{% endcomment %}
 {% if errors %}<div class="alert alert-danger" role="alert">{% for error in errors %}<div>{{ error }}</div>{% endfor %}</div>
-{% elif form.non_field_errors %}<div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}
+{% elif form.non_field_errors and not form.pending_moves %}<div class="alert alert-danger" role="alert">{% for error in form.non_field_errors %}<div>{{ error }}</div>{% endfor %}</div>{% endif %}

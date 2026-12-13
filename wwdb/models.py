@@ -1478,6 +1478,18 @@ class SheaveMove(models.Model):
             return f'{self.winch}, position {self.position}'
         return 'In storage'
 
+    def histories(self):
+        """For equipment_history, of an existing move: the sheave's moves, and the moves onto
+        the winch it put it on and the one it took it from."""
+        from wwdb.equipment_history import previous_in
+        own = SheaveMove.objects.filter(sheave=self.sheave_id)
+        found = [(str(self.sheave), own)]
+        previous = previous_in(own, self)
+        for winch_id in {self.winch_id, previous.winch_id if previous else None} - {None}:
+            winch = Winch.objects.get(pk=winch_id)
+            found.append((str(winch), SheaveMove.objects.filter(winch=winch)))
+        return found
+
     @staticmethod
     def previous_for(sheave, when, move=None):
         """The sheave's move in effect on date `when` (None: now), before `move` (one being
@@ -1565,6 +1577,22 @@ class LoadCellMove(models.Model):
             return f'In sheave {self.sheave}'
         return 'In storage'
 
+    def histories(self):
+        """For equipment_history, of an existing move: the load cell's moves, and the
+        installs into the winch or sheave it went into and the one it came out of."""
+        from wwdb.equipment_history import previous_in
+        own = LoadCellMove.objects.filter(load_cell=self.load_cell_id)
+        found = [(str(self.load_cell), own)]
+        previous = previous_in(own, self)
+        for move in (self, previous):
+            if move is None:
+                continue
+            if move.winch_id:
+                found.append((str(move.winch), LoadCellMove.objects.filter(winch=move.winch_id)))
+            if move.sheave_id:
+                found.append((f'sheave {move.sheave}', LoadCellMove.objects.filter(sheave=move.sheave_id)))
+        return found
+
     @staticmethod
     def previous_for(load_cell, when, move=None):
         """The load cell's install in effect on date `when` (None: now), before `move` (one
@@ -1619,6 +1647,18 @@ class WireLocation(models.Model):
             same_day = Q(date=when, id__lt=move.pk) if move is not None and move.pk else Q(date=when)
             moves = moves.filter(Q(date__lt=when) | same_day | Q(date__isnull=True))
         return moves.order_by('date', 'id').last()
+
+    def histories(self):
+        """For equipment_history, of an existing move: the tension member's moves, and the
+        moves onto the winch it put it on and the one it took it from."""
+        from wwdb.equipment_history import previous_in
+        own = WireLocation.objects.filter(wireid=self.wireid_id)
+        found = [(str(self.wireid), own)]
+        previous = previous_in(own, self)
+        for winch_id in {self.winch_id, previous.winch_id if previous else None} - {None}:
+            winch = Winch.objects.get(pk=winch_id)
+            found.append((str(winch), WireLocation.objects.filter(winch=winch)))
+        return found
 
     @staticmethod
     def with_previous(moves):

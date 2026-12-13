@@ -3,6 +3,7 @@ The fields of a wire move (forms.WireLocationForm), laid out like the
 cutback form.
 {% endcomment %}
 {% include "wwdb/includes/form_errors.html" %}
+{% include "wwdb/includes/pending_moves.html" %}
 
 <div class="form-row">
     {% include "wwdb/includes/field.html" with field=form.date cols="col-md-5" %}
@@ -22,11 +23,14 @@ cutback form.
 {% endif %}
 </div>
 
-{% include "wwdb/includes/field.html" with field=form.winch help="Leave blank when the tension member is spooled off onto a storage drum." %}
+{% if form.winch %}
+{% include "wwdb/includes/field.html" with field=form.winch %}
+{% endif %}
 
 {% include "wwdb/includes/field.html" with field=form.location %}
 
-{% if form.displaced_location %}
+{# Only when the winch has another tension member, which this move takes off #}
+{% if form.displaced %}
 {% include "wwdb/includes/field.html" with field=form.displaced_location %}
 {% endif %}
 

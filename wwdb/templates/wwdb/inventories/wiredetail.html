@@ -199,10 +199,16 @@ been used, and its history (views.wiredetail).
 <div class="card mb-4">
     <div class="card-header d-flex align-items-center">
         <h2 class="h5 mb-0">Moves</h2>
-        <button type="button" class="btn btn-outline-primary btn-sm ml-auto"
-                data-form-url="{{ move_url }}" data-title="Record move of {{ wire.nsfid|default:'tension member' }}">
-            <i class="bi bi-arrow-left-right" aria-hidden="true"></i> Record move
-        </button>
+        <span class="ml-auto d-flex" style="gap: 8px">
+            <button type="button" class="btn btn-outline-primary btn-sm"
+                    data-form-url="{{ move_url }}" data-title="Put {{ wire.nsfid|default:'tension member' }} on a winch">
+                <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Put on a winch
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm"
+                    data-form-url="{{ store_url }}" data-title="Move {{ wire.nsfid|default:'tension member' }} to storage">
+                <i class="bi bi-box-arrow-left" aria-hidden="true"></i> Move to storage
+            </button>
+        </span>
     </div>
     {% if moves %}
     <div class="table-responsive">

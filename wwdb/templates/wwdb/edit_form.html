@@ -11,6 +11,7 @@ directly, it is an ordinary page.
     <h1>{{ title }}</h1>
     {% csrf_token %}
     {% include "wwdb/includes/form_errors.html" %}
+    {% include "wwdb/includes/pending_moves.html" %}
     {% if openvdm_url %}{% include "wwdb/includes/openvdm_fill.html" %}{% endif %}
     {% for field in form.hidden_fields %}{{ field }}{% endfor %}
     {% for field in form.visible_fields %}

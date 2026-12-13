@@ -69,7 +69,8 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
                     {% if user.is_superuser %}
                     <td class="actions-col">
                         {% url 'sheavemove_edit' m.pk as edit_url %}
-                        {% url 'sheavemove_delete' m.pk as delete_url %}
+                        {# Only the latest move can be undone (equipment_history) #}
+                        {% if m.pk in undoable %}{% url 'sheavemove_delete' m.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
                         {% include "wwdb/includes/row_actions.html" with edit_title="Edit sheave move" description=m.place delete_mode="htmx" %}
                     </td>
                     {% endif %}
@@ -82,5 +83,5 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
         </div>
     </div>
 </div>
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
+{% include "wwdb/includes/delete_modal.html" with message="Undo this move? Only a sheave's latest move can be undone: record it again if it was right." admin_message="You must be logged in as an admin to undo a move." %}
 {% endblock content %}

@@ -39,6 +39,8 @@ import time
 from math import ceil
 from dateutil import parser
 from django.db import transaction
+
+from wwdb import equipment_history
 from django.utils import timezone
 from django.contrib.auth.decorators import login_not_required, user_passes_test
 from django.conf import settings
@@ -185,6 +187,7 @@ def sheavedetail(request, pk):
                            if (i := c.install_on()) is not None and i.sheave_id == sheave.pk), None),
         'moves': sheave.moves.select_related('winch', 'enteredby').order_by(
             F('date').desc(nulls_last=True), '-id'),
+        'undoable': undoable(sheave.moves.all(), lambda move: move.sheave_id),
     })
 
 
@@ -230,6 +233,7 @@ def loadcelldetail(request, pk):
         'moves': cell.moves.select_related('winch', 'sheave', 'enteredby').order_by(
             F('date').desc(nulls_last=True), '-id'),
         'calibrations': cell.calibrations.select_related('winch', 'wire').order_by('-date', '-id'),
+        'undoable': undoable(cell.moves.all(), lambda move: move.load_cell_id),
     })
 
 
@@ -260,36 +264,31 @@ def loadcell_delete(request, pk):
 
 
 def loadcellmove_add(request):
-    """Install a load cell in a winch or a sheave, or take it out to storage.
-    ?winch= or ?sheave=: installing there; ?load_cell=: that load cell (with ?remove=1, out
-    to storage). Saving returns to the winch or sheave page it came from."""
+    """Install a load cell in a winch or a sheave without one, or take it out to storage
+    (?remove=1) (equipment_history: at the end of its history). ?winch= or ?sheave=: installing
+    there, locked; ?load_cell=: that load cell, locked. Saving returns to the winch or sheave
+    page it came from."""
+    def chosen(name, model):
+        pk = request.GET.get(name, '')
+        return model.objects.filter(pk=pk).first() if pk.isdigit() else None
+    cell, winch, sheave = chosen('load_cell', LoadCell), chosen('winch', Winch), chosen('sheave', Sheave)
+    action = 'store' if request.GET.get('remove') else 'install'
     initial = {'date': date.today()}
-    for name in ('winch', 'sheave', 'load_cell'):
-        if request.GET.get(name, '').isdigit():
-            initial[name] = int(request.GET[name])
-    removing = bool(request.GET.get('remove'))
-    cell = LoadCell.objects.filter(pk=initial['load_cell']).first() if 'load_cell' in initial else None
-    if removing:
-        initial.pop('winch', None)
-        initial.pop('sheave', None)
-    elif cell is not None and 'winch' not in initial and 'sheave' not in initial:
-        # Moving it: start from where it is now, to change
-        now = cell.install_on()
-        if now is not None:
-            initial.update({'winch': now.winch_id, 'sheave': now.sheave_id})
-    form = LoadCellMoveForm(request.POST or None, initial=initial)
+    form = LoadCellMoveForm(request.POST or None, initial=initial, action=action, load_cell=cell,
+                            winch=winch if action == 'install' else None,
+                            sheave=sheave if action == 'install' else None)
     if cell is not None:
         form.fields['load_cell'].help_text = f'Now: {cell.place}.'
     if request.method == 'POST' and form.is_valid():
         move = form.save(commit=False)
         move.enteredby = request.user
-        with transaction.atomic():
-            displaced = form.displaced_move(move)
-            if displaced is not None:
-                displaced.save()  # out first, so a winch never has two
-            move.save()
+        move.save()
         return redirect(loadcell_return_url(request, reverse('loadcelldetail', args=[move.load_cell_id])))
-    title = 'Take out load cell' if removing else 'Install load cell'
+    if action == 'store':
+        title = f'Take out {cell}' if cell else 'Take out a load cell'
+    else:
+        where = winch or (f'sheave {sheave}' if sheave else None)
+        title = f'Install a load cell in {where}' if where else (f'Install {cell}' if cell else 'Install a load cell')
     return render(request, 'wwdb/edit_form.html', {
         'form': form, 'title': title,
         'cancel_url': loadcell_return_url(request, reverse('loadcelllist'))})
@@ -306,6 +305,7 @@ def loadcell_return_url(request, default):
 
 @admin_required
 def loadcellmove_edit(request, pk):
+    """Correct a load cell move's date (between the moves either side of it) or notes."""
     move = get_object_or_404(LoadCellMove, pk=pk)
     return _save_form(request, LoadCellMoveForm, 'Edit load cell install',
                       reverse('loadcelldetail', args=[move.load_cell_id]), instance=move)
@@ -313,30 +313,33 @@ def loadcellmove_edit(request, pk):
 
 @require_http_methods(['POST', 'DELETE'])
 def loadcellmove_delete(request, pk):
-    return admin_table_delete(request, LoadCellMove, pk, 'load cell install')
+    """Undo a load cell move: admins only, and only the latest in its histories."""
+    if not request.user.is_superuser:
+        return JsonResponse({'success': False, 'message': 'You must be logged in as an admin to undo a move.'},
+                            status=403)
+    return undo_move(get_object_or_404(LoadCellMove, pk=pk))
 
 
 def sheavemove_add(request):
-    """Move a sheave: onto a winch at a position, or into storage.
-    ?winch= (Assign sheave on the winch page): that winch, the next free position, and only
-    sheaves not on another winch. ?sheave=: that sheave; with ?remove=1, into storage."""
+    """Move a sheave (equipment_history: at the end of its history): onto a winch at a
+    position, or into storage (?remove=1). ?winch= (Assign sheave on the winch page): that
+    winch, locked, at the next free position, offering sheaves not on another winch.
+    ?sheave= (its page, or Remove): that sheave, locked, starting where it is now."""
     winch = Winch.objects.filter(pk=request.GET['winch']).first() if request.GET.get('winch', '').isdigit() else None
     sheave_id = request.GET.get('sheave', '')
     sheave = Sheave.objects.filter(pk=sheave_id).first() if sheave_id.isdigit() else None
+    action = 'store' if request.GET.get('remove') else 'install'
     initial = {'date': date.today()}
-    if sheave is not None:
-        initial['sheave'] = sheave.pk
-    if winch is not None and not request.GET.get('remove'):
+    if action == 'install' and winch is not None:
         train = winch.sheave_train()
-        initial['winch'] = winch.pk
         initial['position'] = max((s.position or 0 for s in train), default=0) + 1
-    elif sheave is not None and not request.GET.get('remove'):
+    elif action == 'install' and sheave is not None:
         # Moving it: start from where it is now, to change
         now = sheave.current_move
         if now is not None and now.winch_id:
             initial['winch'], initial['position'] = now.winch_id, now.position
-    form = SheaveMoveForm(request.POST or None, initial=initial,
-                          from_winch=winch if 'winch' in initial and winch is not None else None)
+    form = SheaveMoveForm(request.POST or None, initial=initial, action=action, sheave=sheave,
+                          winch=winch if action == 'install' else None)
     if sheave is not None:
         form.fields['sheave'].help_text = f'Now: {sheave.place}.'
     if request.method == 'POST' and form.is_valid():
@@ -347,7 +350,12 @@ def sheavemove_add(request):
                 shifted.save()  # the sheaves after it first, so no position holds two
             move.save()
         return redirect(sheave_return_url(request, reverse('sheavedetail', args=[move.sheave_id])))
-    title = 'Remove sheave' if request.GET.get('remove') else ('Assign sheave' if winch else 'Move sheave')
+    if action == 'store':
+        title = f'Remove {sheave}' if sheave else 'Remove a sheave'
+    elif winch is not None:
+        title = f'Assign a sheave to {winch}'
+    else:
+        title = f'Move {sheave}' if sheave else 'Move a sheave'
     return render(request, 'wwdb/edit_form.html', {
         'form': form, 'title': title,
         'cancel_url': sheave_return_url(request, reverse('sheavelist'))})
@@ -355,6 +363,7 @@ def sheavemove_add(request):
 
 @admin_required
 def sheavemove_edit(request, pk):
+    """Correct a sheave move's date (between the moves either side of it) or notes."""
     move = get_object_or_404(SheaveMove, pk=pk)
     return _save_form(request, SheaveMoveForm, 'Edit sheave move',
                       reverse('sheavedetail', args=[move.sheave_id]), instance=move)
@@ -384,7 +393,11 @@ def sheave_swap(request, winch_id):
 
 @require_http_methods(['POST', 'DELETE'])
 def sheavemove_delete(request, pk):
-    return admin_table_delete(request, SheaveMove, pk, 'sheave move')
+    """Undo a sheave move: admins only, and only the latest in its histories."""
+    if not request.user.is_superuser:
+        return JsonResponse({'success': False, 'message': 'You must be logged in as an admin to undo a move.'},
+                            status=403)
+    return undo_move(get_object_or_404(SheaveMove, pk=pk))
 
 
 @admin_required
@@ -1178,22 +1191,22 @@ def wirelocationlist(request):
 
     context = {
         'wirelocations': wirelocations,
+        'undoable': undoable(wirelocations, lambda move: move.wireid_id),
+        'install_url': reverse('wirelocationadd'),
+        'store_url': reverse('wirelocationadd') + '?action=store',
         }
 
     return render(request, 'wwdb/inventories/wirelocationlist.html', context=context)
 
 def wirelocationadd(request):
-    """Record a wire move. With ?wire=<id> (the wire page's Move button)
-    the wire is filled in, and saving returns to its page."""
-    wire_id = request.GET.get('wire', '')
-    wire = Wire.objects.filter(pk=wire_id).first() if wire_id.isdigit() else None
-    initial = {'date': date.today()}
-    if wire:
-        initial['wireid'] = wire.pk
-    winch_id = request.GET.get('winch', '')
-    if winch_id.isdigit():  # a cast refused for want of a tension member on it
-        initial['winch'] = int(winch_id)
-    form = WireLocationForm(request.POST or None, initial=initial)
+    """Record a tension member move (equipment_history: at the end of its history).
+    ?action=store: onto a storage drum; otherwise onto a winch. ?wire= and ?winch=: decided by
+    the page it was opened from (the wire page, a winch, a refused cast), and locked. Saving
+    returns to the wire's page, or the moves list."""
+    wire = Wire.objects.filter(pk=request.GET['wire']).first() if request.GET.get('wire', '').isdigit() else None
+    winch = Winch.objects.filter(pk=request.GET['winch']).first() if request.GET.get('winch', '').isdigit() else None
+    action = 'store' if request.GET.get('action') == 'store' else 'install'
+    form = WireLocationForm(request.POST or None, action=action, wire=wire, winch=winch)
     if request.method == 'POST' and form.is_valid():
         move = form.save(commit=False)
         move.enteredby = request.user
@@ -1206,9 +1219,16 @@ def wirelocationadd(request):
         if wire:
             return redirect('wiredetail', wire.pk)
         return redirect('wirelocationlist')
-    return render(request, 'wwdb/inventories/wirelocationadd.html', {'form': form})
+    if action == 'store':
+        title = f'Move {wire} to storage' if wire else 'Move a tension member to storage'
+    else:
+        title = f'Put {wire} on a winch' if wire else (f'Put a tension member on {winch}' if winch else
+                                                        'Put a tension member on a winch')
+    return render(request, 'wwdb/inventories/wirelocationadd.html', {'form': form, 'title': title})
+
 
 def wirelocationedit(request, id):
+    """Correct a move's date (between the moves either side of it), operator or notes."""
     move = get_object_or_404(WireLocation, id=id)
     form = WireLocationForm(request.POST or None, instance=move)
     if request.method == 'POST' and form.is_valid():
@@ -1216,19 +1236,39 @@ def wirelocationedit(request, id):
         return redirect('wirelocationlist')
     return render(request, "wwdb/inventories/wirelocationedit.html", {'form': form})
 
+
 @require_http_methods(['POST', 'DELETE'])
 def wirelocationdelete(request, id):
-    # Only administrators can delete wire location records.
+    """Undo a tension member move: admins only, and only the latest in its histories."""
     if not request.user.is_superuser:
         return JsonResponse(
             {'success': False,
-             'message': 'You must be logged in as an admin to delete this movement.'},
+             'message': 'You must be logged in as an admin to undo a move.'},
             status=403,
         )
+    move = get_object_or_404(WireLocation, pk=id)
+    return undo_move(move)
 
-    wirelocation = get_object_or_404(WireLocation, pk=id)
-    wirelocation.delete()
+
+def undo_move(move):
+    """Delete `move` if it's the latest in its histories (equipment_history), else 409 saying why."""
+    refusal = equipment_history.undo_refusal(move, move.histories())
+    if refusal:
+        return JsonResponse({'success': False, 'message': refusal}, status=409)
+    move.delete()
     return HttpResponse()
+
+
+def undoable(moves, equipment):
+    """The pks among `moves` (every move of their equipment) that can be undone now: each
+    equipment's latest move, if it's also the latest in its other histories. `equipment`
+    gives a move's equipment id."""
+    latest = {}
+    for move in moves:
+        key = equipment(move)
+        if key not in latest or equipment_history.order_key(move) > equipment_history.order_key(latest[key]):
+            latest[key] = move
+    return {move.pk for move in latest.values() if not equipment_history.undo_refusal(move, move.histories())}
 
 
 def cruise_openvdm_cruises(request):
@@ -1403,6 +1443,7 @@ def wiredetail(request, pk):
         'lubrication_due': LubricationDue(wire) if wire.status else None,
         'wire_pool_interval': LUBRICATION_INTERVAL_MONTHS,
         'move_url': reverse('wirelocationadd') + f'?wire={wire.pk}',
+        'store_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=store',
         'min_factor_of_safety': MIN_FACTOR_OF_SAFETY,
         'cutback_url': reverse('cutbackreterminationadd') + f'?wire={wire.pk}',
         'lubrication_url': reverse('lubricationadd') + f'?wire={wire.pk}',
@@ -1425,6 +1466,7 @@ def wireedit(request, id):
         'cutback': wire.active_wire_cutback,
         'break_test': wire.active_break_test,
         'move_url': reverse('wirelocationadd') + f'?wire={wire.pk}',
+        'store_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=store',
         'cutback_url': reverse('cutbackreterminationadd') + f'?wire={wire.pk}',
         'breaktest_url': reverse('breaktestadd') + f'?wire={wire.pk}',
     })

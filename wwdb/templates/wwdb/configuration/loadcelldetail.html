@@ -17,6 +17,7 @@ installs and its calibrations.
     {% if cell.status %}<span class="badge badge-success">Active</span>{% else %}<span class="badge badge-secondary">Inactive</span>{% endif %}
     <div class="ml-auto d-flex" style="gap: 8px">
         <a class="btn btn-primary btn-sm" href="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}">Install or move</a>
+        {% if install and not install.place == 'In storage' %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;remove=1">Take out</a>{% endif %}
         {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'loadcell_edit' cell.pk %}">Edit details</a>{% endif %}
     </div>
 </div>
@@ -73,7 +74,8 @@ installs and its calibrations.
                     {% if user.is_superuser %}
                     <td class="actions-col">
                         {% url 'loadcellmove_edit' m.pk as edit_url %}
-                        {% url 'loadcellmove_delete' m.pk as delete_url %}
+                        {# Only the latest move can be undone (equipment_history) #}
+                        {% if m.pk in undoable %}{% url 'loadcellmove_delete' m.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
                         {% include "wwdb/includes/row_actions.html" with edit_title="Edit load cell install" description=m.place delete_mode="htmx" %}
                     </td>
                     {% endif %}
@@ -109,5 +111,5 @@ installs and its calibrations.
         </div>
     </div>
 </div>
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
+{% include "wwdb/includes/delete_modal.html" with message="Undo this move? Only a load cell's latest move can be undone: record it again if it was right." admin_message="You must be logged in as an admin to undo a move." %}
 {% endblock content %}

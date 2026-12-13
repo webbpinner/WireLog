@@ -1,0 +1,14 @@
+{% comment %}
+The moves a move form will save when it moves other equipment too (forms.EquipmentMoveMixin):
+listed for the user to check, with the token that confirms exactly these. Saving again posts it.
+{% endcomment %}
+{% if form.pending_moves %}
+<div class="alert alert-warning" role="alert">
+    <p class="mb-1"><strong>This moves other equipment too. Saving will record {{ form.pending_moves|length }} moves:</strong></p>
+    <ol class="mb-1">
+        {% for line in form.pending_moves %}<li>{{ line }}</li>{% endfor %}
+    </ol>
+    <p class="small mb-0">Save again to record them all. Changing the form first lists them again.</p>
+    <input type="hidden" name="confirm" value="{{ form.confirm_token }}">
+</div>
+{% endif %}

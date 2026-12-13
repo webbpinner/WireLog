@@ -1,6 +1,6 @@
 from django import forms
 
-from wwdb import formats
+from wwdb import equipment_history, formats
 from .models import *
 from bootstrap_datepicker_plus.widgets import DatePickerInput, DateTimePickerInput
 from django.forms.widgets import HiddenInput
@@ -808,6 +808,59 @@ class OptionDataSelect(forms.Select):
         return option
 
 
+class EquipmentMoveMixin:
+    """Shared by the move forms of tension members, sheaves and load cells (equipment_history).
+
+    - lock(): a field the page the form was opened from already decides (the equipment, the
+      winch) is shown but can't be changed.
+    - An existing move keeps its equipment and destination: only EDITABLE fields can change,
+      and its date only between the moves either side of it.
+    - A new move goes at the end of the histories it touches (check_history).
+    - A move that moves other equipment too lists every move it will save (pending_moves) and
+      saves only once that exact list is confirmed: the page posts confirm=<token>."""
+    EDITABLE = ('date', 'notes')
+    pending_moves = ()
+    confirm_token = ''
+
+    def lock(self, name, value):
+        field = self.fields[name]
+        field.disabled = True
+        self.initial[name] = getattr(value, 'pk', value)
+
+    def lock_existing(self):
+        """Editing a move: everything but EDITABLE is fixed."""
+        if self.instance.pk:
+            for name, field in self.fields.items():
+                if name not in self.EDITABLE:
+                    field.disabled = True
+
+    def check_history(self, when, histories):
+        """A new move at the end of `histories`; an edited one within its neighbours."""
+        if when is None:
+            return
+        try:
+            if self.instance.pk:
+                equipment_history.require_within(self.instance, when, self.instance.histories())
+            else:
+                equipment_history.require_at_end(when, histories)
+        except ValidationError as error:
+            self.add_error('date', error)
+
+    def confirm_moves(self, lines):
+        """Every move saving will record, as sentences. Valid only when they're confirmed."""
+        self.pending_moves = lines
+        self.confirm_token = equipment_history.confirmation_token(lines)
+        if self.data.get('confirm') != self.confirm_token:
+            self.add_error(None, 'Saving this moves other equipment too. Check the moves listed, '
+                                 'then save again to record them all.')
+
+    def set_choice(self, name, value):
+        """Fill in a choice on a bound form (shown, and changeable before confirming)."""
+        if not self.data.get(name):
+            self.data = self.data.copy()
+            self.data[name] = getattr(value, 'pk', value)
+
+
 def use_option_data(field, option_data, **attrs):
     """Give a choice field an OptionDataSelect with the same choices."""
     widget = OptionDataSelect(attrs={'class': 'form-control', **attrs}, option_data=option_data)
@@ -815,21 +868,23 @@ def use_option_data(field, option_data, **attrs):
     field.widget = widget
 
 
-class WireLocationForm(TensionMemberRecordForm):
-    """A wire move (inventories/wirelocation_fields.html): the tension
-    member goes onto a winch, or onto no winch, which means a storage
-    drum. Who entered it is set by the view.
+class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
+    """A tension member move (inventories/wirelocation_fields.html). Who entered it is set by
+    the view.
 
-    A winch holds one tension member at a time. A new move onto a winch that
-    has another one on that date also moves that one off, onto a storage drum
-    at `displaced_location` (the view saves both); an edited move can't put a
-    tension member onto an occupied winch."""
+    action 'install': onto a winch (required), at a location. A winch holds one tension member
+    at a time: if it has another, that one comes off onto a storage drum (displaced_location,
+    its current location to start with), and both moves are confirmed before saving.
+    action 'store': off any winch, onto a storage drum at a location.
+    wire / winch: what the page it was opened from decides, locked.
+    Editing: the date (within its neighbours), operator and notes only."""
     wire_field = 'wireid'
+    EDITABLE = ('date', 'operator', 'notes')
 
     displaced_location = forms.ModelChoiceField(
         queryset=Location.objects.none(), required=False,
-        label='Where the winch\'s current tension member goes',
-        help_text='Only when the winch already has a tension member: it comes off onto a storage drum here.',
+        label="Where the winch's current tension member goes",
+        help_text='It comes off the winch onto a storage drum here.',
         widget=forms.Select(attrs={'class': 'form-control'}))
 
     class Meta:
@@ -843,63 +898,86 @@ class WireLocationForm(TensionMemberRecordForm):
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'placeholder': 'Notes'}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, action='install', wire=None, winch=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
-        self.fields['winch'].empty_label = 'None (on a storage drum)'
-        self.fields['winch'].label_from_instance = winch_with_wire
-        self.fields['displaced_location'].queryset = self.fields['location'].queryset
+        self.action = 'edit' if self.instance.pk else action
         self.displaced = None  # the tension member this move takes off its winch
-        if self.instance.pk:
+        self.fields['displaced_location'].queryset = self.fields['location'].queryset
+        self.fields['location'].required = True
+        if self.action == 'store':
+            del self.fields['winch']
+            self.fields['location'].label = 'Storage drum location'
+            self.fields['location'].help_text = 'Where the storage drum is. Starts at its current location.'
+        else:
+            self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
+            self.fields['winch'].label_from_instance = winch_with_wire
+            self.fields['winch'].required = self.action == 'install'
+            self.fields['winch'].empty_label = 'Storage drum' if self.action == 'edit' else 'Choose a winch'
+            self.fields['location'].help_text = 'Where it is after this move. Starts at its current location.'
+        if self.action == 'edit':
             del self.fields['displaced_location']
-        if self.instance.pk:
-            # Editing: where this move took it from.
             previous = WireLocation.with_previous([self.instance])[0].previous
             self.moved_from = previous.place if previous else 'Nowhere (its first move)'
-        else:
-            # Adding: where each tension member is now.
-            places = {}
-            for move in WireLocation.objects.select_related('winch', 'location').order_by('date', 'id'):
-                places[move.wireid_id] = move
-            # data-location becomes the form's location: a winch-only move keeps it.
+            self.lock_existing()
+            return
+        if wire is not None:
+            self.lock('wireid', wire)
+        if winch is not None and 'winch' in self.fields:
+            self.lock('winch', winch)
+        # Where each tension member is now (the page shows it, and starts the location there)
+        places = {}
+        for move in WireLocation.objects.select_related('winch', 'location').order_by('date', 'id'):
+            places[move.wireid_id] = move
+        self.places = places
+        if not self.fields['wireid'].disabled:
             use_option_data(self.fields['wireid'],
                             {pk: {'place': move.place, 'location': move.location_id} for pk, move in places.items()},
                             **{'data-shows-place': 'current-place'})
-            wire = self.initial.get('wireid')
-            latest = places.get(int(wire)) if str(wire or '').isdigit() else None
-            self.current_place = latest.place if latest else None
-            if latest and latest.location_id:
-                self.initial.setdefault('location', latest.location_id)
-        # Every move says where the tension member ends up: winch (or a
-        # storage drum) and location.
-        self.fields['location'].required = True
-        self.fields['location'].help_text = 'Where it is after this move. Starts at its current location.'
+        chosen = self.initial.get('wireid')
+        latest = places.get(int(chosen)) if str(chosen or '').isdigit() else None
+        self.current_place = latest.place if latest else None
+        if latest and latest.location_id:
+            self.initial.setdefault('location', latest.location_id)
 
     def clean(self):
         cleaned = super().clean()
         wire, when = cleaned.get('wireid'), cleaned.get('date')
-        if wire and when and 'location' in cleaned:
-            # A move, new or edited, must change something: the winch (or
-            # storage drum) or the location, compared with where the
-            # tension member was before it on that date.
-            before = WireLocation.previous_for(wire, when, self.instance)
-            winch, location = cleaned.get('winch'), cleaned.get('location')
-            if (before and before.winch_id == (winch.pk if winch else None)
-                    and before.location_id == (location.pk if location else None)):
-                raise ValidationError(
-                    f'{wire} is already at {before.place} on that date. '
-                    'Change the winch or the location.')
-        winch = cleaned.get('winch')
-        if wire and when and winch:
-            occupant = winch.wire_on(when)
-            if occupant is not None and occupant != wire:
-                if self.instance.pk:
-                    self.add_error('winch', f'{occupant} is on {winch} on that date. Record its move off first.')
-                elif not cleaned.get('displaced_location'):
-                    self.add_error('displaced_location',
-                                   f'{winch} has {occupant} on it on that date: choose where {occupant} goes.')
-                else:
-                    self.displaced = occupant
+        winch, location = cleaned.get('winch'), cleaned.get('location')
+        if not wire or not when or 'location' not in cleaned:
+            return cleaned
+        if self.action == 'edit':
+            self.check_history(when, None)
+            return cleaned
+        # A move must change something: the winch (or storage drum) or the location
+        before = WireLocation.previous_for(wire, when)
+        if (before and before.winch_id == (winch.pk if winch else None)
+                and before.location_id == (location.pk if location else None)):
+            raise ValidationError(f'{wire} is already at {before.place} on that date. '
+                                  'Change the winch or the location.')
+        occupant = winch.wire_on(when) if winch else None
+        if occupant == wire:
+            occupant = None
+        histories = [(str(wire), WireLocation.objects.filter(wireid=wire))]
+        if winch:
+            histories.append((str(winch), WireLocation.objects.filter(winch=winch)))
+        if before and before.winch_id:
+            histories.append((str(before.winch), WireLocation.objects.filter(winch=before.winch_id)))
+        if occupant is not None:
+            histories.append((str(occupant), WireLocation.objects.filter(wireid=occupant)))
+        self.check_history(when, histories)
+        if occupant is not None and not self.errors:
+            self.displaced = occupant
+            if not cleaned.get('displaced_location'):
+                now = self.places.get(occupant.pk)
+                cleaned['displaced_location'] = now.location if now else None
+                self.set_choice('displaced_location', cleaned['displaced_location'])
+            if not cleaned.get('displaced_location'):
+                self.add_error('displaced_location', f'Choose where {occupant} goes.')
+                return cleaned
+            self.confirm_moves([
+                f'Take {occupant} off {winch}, onto a storage drum at {cleaned["displaced_location"]}.',
+                f'Put {wire} on {winch}, at {location}.',
+            ])
         return cleaned
 
     def displaced_move(self, move):
@@ -1057,21 +1135,16 @@ def sheave_label(sheave):
     return f'{sheave} ({sheave.place})'
 
 
-class SheaveMoveForm(ModelForm):
-    """A sheave move: onto a winch's sheave train at a position, or into storage (no winch).
-    A sheave is one object, so it's on one winch at a time: moving it onto a winch takes it
-    off any other. A position holds one sheave at a time.
+class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
+    """A sheave move (equipment_history: at the end of its history). A sheave is one object, on
+    one winch at a time, and a position holds one sheave at a time.
 
-    from_winch: when assigning from a winch's page, only sheaves not on another winch are
-    offered (a sheave on another winch is moved from its own page).
-
-    A new move onto a taken position can shift that sheave, and those after it, down one
-    (shift_down): the view saves those moves with it. An edited move can't."""
-    shift_down = forms.BooleanField(
-        required=False, label='Move the sheaves at this position and after it down one',
-        help_text='Only when the position is taken: they move on the same date, so this sheave '
-                  'goes in between.',
-        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}))
+    action 'install': onto a winch (required) at a position. If the position is taken, that
+    sheave and those after it move down one, listed with it and confirmed before saving.
+    action 'store': off its winch, into storage.
+    sheave / winch: what the page it was opened from decides, locked. From a winch's page
+    (winch, no sheave), only sheaves not on another winch are offered.
+    Editing: the date (within its neighbours) and notes only."""
 
     class Meta:
         model = SheaveMove
@@ -1084,48 +1157,60 @@ class SheaveMoveForm(ModelForm):
             'notes': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Notes'}),
         }
 
-    def __init__(self, *args, from_winch=None, **kwargs):
+    def __init__(self, *args, action='install', sheave=None, winch=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.action = 'edit' if self.instance.pk else action
+        self.shifted = []  # the sheaves moved down one: (sheave, its position)
         sheaves = active_or_current(Sheave, self.instance, 'sheave')
-        if from_winch is not None:
-            free = [s.pk for s in sheaves
-                    if (m := s.current_move) is None or m.winch_id in (None, from_winch.pk)]
+        if winch is not None and sheave is None:
+            free = [s.pk for s in sheaves if (m := s.current_move) is None or m.winch_id in (None, winch.pk)]
             sheaves = sheaves.filter(pk__in=free)
         self.fields['sheave'].queryset = sheaves
         self.fields['sheave'].label_from_instance = sheave_label
         self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
-        self.fields['winch'].empty_label = 'None (in storage)'
         self.fields['date'].required = True
-        if self.instance.pk:
-            del self.fields['shift_down']
-        self.shifted = []  # the sheaves shift_down moves down one: (sheave, its position)
+        if self.action == 'edit':
+            self.fields['winch'].empty_label = 'None (in storage)'
+            self.lock_existing()
+            return
+        if self.action == 'store':
+            del self.fields['winch']
+            del self.fields['position']
+        else:
+            self.fields['winch'].required = True
+            self.fields['winch'].empty_label = 'Choose a winch'
+            self.fields['position'].required = True
+            self.fields['position'].help_text = 'In the sheave train, from the winch (1). If it\'s taken, ' \
+                                                'the sheaves from there on can move down one.'
+        if sheave is not None:
+            self.lock('sheave', sheave)
+        if winch is not None and 'winch' in self.fields:
+            self.lock('winch', winch)
 
     def clean(self):
         cleaned = super().clean()
-        sheave, when, winch = cleaned.get('sheave'), cleaned.get('date'), cleaned.get('winch')
-        position = cleaned.get('position')
-        if winch is None:
-            cleaned['position'] = None
-        elif position is None:
-            self.add_error('position', 'Give its position in the sheave train, from the winch (1).')
+        sheave, when = cleaned.get('sheave'), cleaned.get('date')
+        winch, position = cleaned.get('winch'), cleaned.get('position')
         if not sheave or not when or self.errors:
             return cleaned
-        before = SheaveMove.previous_for(sheave, when, self.instance)
+        if self.action == 'edit':
+            self.check_history(when, None)
+            return cleaned
+        before = SheaveMove.previous_for(sheave, when)
         if before and before.winch_id == (winch.pk if winch else None) and \
                 (winch is None or before.position == position):
             raise ValidationError(f'{sheave} is already at {before.place} on that date.')
+        train = [s for s in winch.sheave_train(when) if s.pk != sheave.pk] if winch else []
+        if any(s.position == position for s in train):
+            self.shifted = [(s, s.position) for s in train if s.position >= position]
+        histories = [(str(sheave), SheaveMove.objects.filter(sheave=sheave))]
+        if winch:
+            histories.append((str(winch), SheaveMove.objects.filter(winch=winch)))
+        if before and before.winch_id:
+            histories.append((str(before.winch), SheaveMove.objects.filter(winch=before.winch_id)))
+        histories += [(str(s), SheaveMove.objects.filter(sheave=s)) for s, _ in self.shifted]
+        self.check_history(when, histories)
         if winch is not None:
-            train = [s for s in winch.sheave_train(when) if s.pk != sheave.pk]
-            taken = [s for s in train if s.position == position]
-            if taken and self.instance.pk:
-                self.add_error('position', f'Position {position} on {winch} has {taken[0]} on that date. '
-                                           'Move it first, or choose another position.')
-            elif taken and not cleaned.get('shift_down'):
-                self.add_error('shift_down', f'Position {position} on {winch} has {taken[0]} on that date: '
-                                             'tick this to move it, and the sheaves after it, down one. '
-                                             'Or choose another position.')
-            elif taken:
-                self.shifted = [(s, s.position) for s in train if s.position >= position]
             # A load cell in this sheave would measure the winch: one at a time (#26)
             carried = [c for c in LoadCell.objects.all()
                        if (i := c.install_on(when)) is not None and i.sheave_id == sheave.pk]
@@ -1133,6 +1218,10 @@ class SheaveMoveForm(ModelForm):
             if carried and current:
                 self.add_error('winch', f'{sheave} has {carried[0]} in it, and {winch} is measured by '
                                         f'{current[0]} on that date. Take one of them out first.')
+        if self.shifted and not self.errors:
+            self.confirm_moves(
+                [f'Move {s} on {winch} from position {p} to {p + 1}.' for s, p in sorted(self.shifted, key=lambda i: -i[1])]
+                + [f'Put {sheave} on {winch} at position {position}.'])
         return cleaned
 
     def shifted_moves(self, move):
@@ -1157,84 +1246,134 @@ class LoadCellForm(ModelForm):
         }
 
 
-class LoadCellMoveForm(ModelForm):
-    """A load cell installed in a winch or a sheave, or taken out to storage (neither).
+class PlaceField(forms.ChoiceField):
+    """A load cell's place, 'winch:<id>' or 'sheave:<id>'. Any winch or sheave is accepted
+    here: LoadCellMoveForm.clean says why one that isn't offered (taken) is refused."""
 
-    A winch is measured by one load cell at a time. A new install that would make a second
-    one measure a winch asks to take the first out (to storage, saved with it); an edited
-    one can't. A sheave holds one load cell at a time."""
-    take_out_current = forms.BooleanField(
-        required=False, label='Take out the load cell measuring that winch now',
-        help_text='Only when the winch already has one: it goes to storage on the same date.',
-        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}))
+    def valid_value(self, value):
+        kind, _, pk = str(value).partition(':')
+        return kind in ('winch', 'sheave') and pk.isdigit()
+
+
+def load_cell_places(when=None, cell=None):
+    """The places a load cell can go on `when` (None: now), as grouped choices for one dropdown:
+    winches not measured by a load cell, and sheaves with no load cell in them whose winch (if
+    any) isn't measured. Values 'winch:<id>' / 'sheave:<id>'. `cell` (the one being moved)
+    doesn't count as taking a place: it's leaving it."""
+    cells = [c for c in LoadCell.objects.filter(moves__isnull=False).distinct() if cell is None or c.pk != cell.pk]
+    installs = [i for c in cells if (i := c.install_on(when)) is not None]
+    measured = {w.pk for c in cells if (w := c.measures(when)) is not None}
+    full_sheaves = {i.sheave_id for i in installs if i.sheave_id}
+    winches = [(f'winch:{w.pk}', str(w)) for w in Winch.objects.filter(status=True).order_by('name')
+               if w.pk not in measured]
+    sheaves = []
+    for sheave in Sheave.objects.filter(status=True).order_by('name'):
+        move = SheaveMove.previous_for(sheave, when)
+        on = move.winch if move and move.winch_id else None
+        if sheave.pk in full_sheaves or (on is not None and on.pk in measured):
+            continue
+        sheaves.append((f'sheave:{sheave.pk}', f'{sheave}, ' + (f'on {on}' if on else 'in storage')))
+    return [(group, options) for group, options in (('Winches', winches), ('Sheaves', sheaves)) if options]
+
+
+class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
+    """A load cell move (equipment_history: at the end of its history).
+
+    action 'install': into one place, chosen from one dropdown of the winches and sheaves free
+    for it (load_cell_places): a winch measured by another load cell, or a sheave holding one,
+    isn't offered. To swap load cells, take the old one out first.
+    action 'store': out to storage.
+    load_cell / winch / sheave: what the page it was opened from decides, locked.
+    Editing: the date (within its neighbours) and notes only."""
+
+    place = PlaceField(label='Install in', widget=forms.Select(attrs={'class': 'form-control'}))
 
     class Meta:
         model = LoadCellMove
-        fields = ['date', 'load_cell', 'winch', 'sheave', 'notes']
+        fields = ['date', 'load_cell', 'notes']
         widgets = {
             'date': DatePickerInput(options={"format": "YYYY-MM-DD"}),
             'load_cell': forms.Select(attrs={'class': 'form-control'}),
-            'winch': forms.Select(attrs={'class': 'form-control'}),
-            'sheave': forms.Select(attrs={'class': 'form-control'}),
             'notes': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Notes'}),
         }
-        help_texts = {'winch': 'In the winch itself, e.g. a load pin.',
-                      'sheave': 'In a sheave, e.g. an instrumented overboarding sheave. Leave both blank for storage.'}
 
-    def __init__(self, *args, **kwargs):
+    field_order = ['date', 'load_cell', 'place', 'notes']
+
+    def __init__(self, *args, action='install', load_cell=None, winch=None, sheave=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.action = 'edit' if self.instance.pk else action
         self.fields['load_cell'].queryset = active_or_current(LoadCell, self.instance, 'load_cell')
         self.fields['load_cell'].label_from_instance = lambda cell: f'{cell} ({cell.place})'
-        self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
-        self.fields['winch'].empty_label = 'None'
-        self.fields['sheave'].queryset = active_or_current(Sheave, self.instance, 'sheave')
-        self.fields['sheave'].label_from_instance = sheave_label
-        self.fields['sheave'].empty_label = 'None'
         self.fields['date'].required = True
-        if self.instance.pk:
-            del self.fields['take_out_current']
-        self.displaced = None  # the load cell this install takes out of its winch
+        if self.action == 'edit':
+            move = self.instance
+            value = f'winch:{move.winch_id}' if move.winch_id else f'sheave:{move.sheave_id}' if move.sheave_id else ''
+            self.fields['place'].label = 'Moved to'
+            self.fields['place'].required = False
+            self.fields['place'].choices = [(value, move.place)]
+            self.fields['place'].initial = value
+            self.lock_existing()
+            self.fields['place'].disabled = True
+            return
+        if self.action == 'store':
+            del self.fields['place']
+        else:
+            field = self.fields['place']
+            field.help_text = ('Winches and sheaves without a load cell. A winch is measured by one load cell: '
+                               'to swap one, take the old one out first.')
+            if winch is not None or sheave is not None:
+                locked = (f'winch:{winch.pk}', str(winch)) if winch else (f'sheave:{sheave.pk}', f'Sheave {sheave}')
+                field.choices = [locked]
+                self.lock('place', locked[0])
+            else:
+                places = load_cell_places(cell=load_cell)
+                field.choices = [('', 'Choose a winch or sheave')] + places
+                if not places:
+                    field.choices = [('', 'None free')]
+                    field.help_text = ('Every winch is measured by a load cell, and every sheave has one in it or is '
+                                       'on a measured winch. Take a load cell out first.')
+        if load_cell is not None:
+            self.lock('load_cell', load_cell)
 
     def clean(self):
         cleaned = super().clean()
         cell, when = cleaned.get('load_cell'), cleaned.get('date')
-        winch, sheave = cleaned.get('winch'), cleaned.get('sheave')
-        if winch and sheave:
-            raise ValidationError('A load cell is in a winch or in a sheave, not both.')
-        if not cell or not when:
+        if not cell or not when or self.errors:
             return cleaned
-        before = LoadCellMove.previous_for(cell, when, self.instance)
+        if self.action == 'edit':
+            self.check_history(when, None)
+            return cleaned
+        winch = sheave = None
+        if self.action == 'install':
+            kind, _, pk = cleaned.get('place', '').partition(':')
+            winch = Winch.objects.filter(pk=pk).first() if kind == 'winch' and pk.isdigit() else None
+            sheave = Sheave.objects.filter(pk=pk).first() if kind == 'sheave' and pk.isdigit() else None
+            if winch is None and sheave is None:
+                self.add_error('place', 'Choose the winch or sheave it goes in.')
+                return cleaned
+            # Still free on that date (the page may be old, or opened from an occupied winch)
+            free = {value for _, options in load_cell_places(when, cell) for value, _ in options}
+            if cleaned['place'] not in free:
+                where = winch or f'Sheave {sheave}'
+                taken = 'is measured by a load cell' if winch else 'has a load cell in it, or is on a measured winch'
+                self.add_error('place', f'{where} {taken} on that date. Take that load cell out first.')
+                return cleaned
+        self.instance.winch, self.instance.sheave = winch, sheave
+        before = LoadCellMove.previous_for(cell, when)
         if before and before.winch_id == (winch.pk if winch else None) and \
                 before.sheave_id == (sheave.pk if sheave else None):
             raise ValidationError(f'{cell} is already {before.place.lower()} on that date.')
+        histories = [(str(cell), LoadCellMove.objects.filter(load_cell=cell))]
+        if winch:
+            histories.append((str(winch), LoadCellMove.objects.filter(winch=winch)))
         if sheave:
-            others = [c for c in LoadCell.objects.exclude(pk=cell.pk)
-                      if (i := c.install_on(when)) is not None and i.sheave_id == sheave.pk]
-            if others:
-                self.add_error('sheave', f'{sheave} has {others[0]} in it on that date. Take it out first.')
-        # The winch it would measure
-        target = winch
-        if sheave:
-            move = SheaveMove.previous_for(sheave, when)
-            target = move.winch if move and move.winch_id else None
-        if target is not None:
-            current = [c for c in target.load_cells_on(when) if c.pk != cell.pk]
-            if current:
-                if self.instance.pk:
-                    self.add_error(None, f'{target} is measured by {current[0]} on that date. Take it out first.')
-                elif not cleaned.get('take_out_current'):
-                    self.add_error('take_out_current',
-                                   f'{target} is measured by {current[0]} on that date: tick this to take it out.')
-                else:
-                    self.displaced = current[0]
+            histories.append((f'sheave {sheave}', LoadCellMove.objects.filter(sheave=sheave)))
+        if before and before.winch_id:
+            histories.append((str(before.winch), LoadCellMove.objects.filter(winch=before.winch_id)))
+        if before and before.sheave_id:
+            histories.append((f'sheave {before.sheave}', LoadCellMove.objects.filter(sheave=before.sheave_id)))
+        self.check_history(when, histories)
         return cleaned
-
-    def displaced_move(self, move):
-        """The move taking the winch's load cell out for `move` (saved by the view), or None."""
-        if self.displaced is None:
-            return None
-        return LoadCellMove(date=move.date, load_cell=self.displaced, enteredby=move.enteredby,
-                            notes=f'Taken out when {move.load_cell} was installed.')
 
 
 class UDPStreamForm(ModelForm):

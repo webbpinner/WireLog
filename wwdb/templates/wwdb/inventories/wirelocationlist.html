@@ -4,8 +4,8 @@
 
 {% block content %}
 <div class="table-actions">
-{% url 'wirelocationadd' as add_url %}
-{% include "wwdb/includes/add_button.html" with label="Move a tension member" %}
+{% include "wwdb/includes/add_button.html" with add_url=install_url label="Put on a winch" title="Put a tension member on a winch" %}
+{% include "wwdb/includes/add_button.html" with add_url=store_url label="Move to storage" title="Move a tension member to storage" %}
 </div>
 <table id="table" class="display nowrap" style="width:100%">
     <thead>
@@ -29,7 +29,8 @@
         <td>{{ wirelocation.place }}</td>
         <td class="actions-col">
             {% url 'wirelocationedit' wirelocation.pk as edit_url %}
-            {% url 'wirelocationdelete' wirelocation.pk as delete_url %}
+            {# Only the latest move can be undone (equipment_history) #}
+            {% if wirelocation.pk in undoable %}{% url 'wirelocationdelete' wirelocation.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
             {% with wire=wirelocation.wireid|default:'No wire'|stringformat:'s' place=wirelocation.location|default:'no location'|stringformat:'s' when=wirelocation.date|date|default:'no date' %}
             {% include "wwdb/includes/row_actions.html" with edit_title="Edit wire location" description=wire|add:" at "|add:place|add:", "|add:when %}
             {% endwith %}
@@ -39,7 +40,7 @@
     </tbody>
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with mode="htmx" message="Are you sure you want to delete this movement record?" admin_message="You must be logged in as an admin to delete this movement." %}
+{% include "wwdb/includes/delete_modal.html" with mode="htmx" message="Undo this move? Only the latest move of a tension member can be undone: record it again if it was right." admin_message="You must be logged in as an admin to undo a move." %}
 
 <script>
     $(document).ready(function () {
