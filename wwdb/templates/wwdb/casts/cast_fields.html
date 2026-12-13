@@ -5,6 +5,12 @@ then the checkboxes and notes. Shows only the fields the form has.
 {% endcomment %}
 {% include "wwdb/includes/form_errors.html" %}
 
+{% if 'deployment_id' in form.fields %}
+<div class="form-row">
+    {% include "wwdb/includes/field.html" with field=form.deployment_id cols="col-md-5" %}
+</div>
+{% endif %}
+
 {% if 'startdate' in form.fields or 'startoperator' in form.fields %}
 <div class="form-row">
     {% if 'startdate' in form.fields %}{% include "wwdb/includes/field.html" with field=form.startdate cols="col-md-5" %}{% endif %}

@@ -168,13 +168,14 @@ been used, and its history (views.wiredetail).
     <div class="table-responsive">
         <table class="table table-sm mb-0">
             <thead><tr>
-                <th scope="col">Start</th><th scope="col">Deployment type</th><th scope="col">Winch</th>
+                <th scope="col">Start</th><th scope="col">Deployment ID</th><th scope="col">Deployment type</th><th scope="col">Winch</th>
                 <th scope="col">Max tension</th><th scope="col">Max payout</th>
             </tr></thead>
             <tbody>
             {% for cast in recent_casts %}
             <tr>
                 <td><a href="{% url 'castdetail' cast.pk %}">{{ cast.startdate|date:"Y-m-d H:i" }}</a></td>
+                <td>{{ cast.deployment_id }}</td>
                 <td>{{ cast.deploymenttype|default:"" }}</td>
                 <td>{{ cast.winch|default:"" }}</td>
                 <td>{{ cast.maxtension|default_if_none:"" }}</td>

@@ -16,7 +16,7 @@ and edit and recalculate for admins.
 {% endfor %}
 
 <div class="d-flex flex-wrap align-items-center mb-3" style="gap: 12px">
-    <h1 class="h3 mb-0">Cast {{ cast.startdate|date:"Y-m-d H:i"|default:"without a start time" }}</h1>
+    <h1 class="h3 mb-0">{% if cast.deployment_id %}{{ cast.deployment_id }} <small class="text-muted">{{ cast.startdate|date:"Y-m-d H:i" }}</small>{% else %}Cast {{ cast.startdate|date:"Y-m-d H:i"|default:"without a start time" }}{% endif %}</h1>
     {% if cast.deploymenttype %}<span class="badge badge-secondary">{{ cast.deploymenttype }}</span>{% endif %}
     {% if cast.flagforreview %}<span class="badge badge-danger">Flagged for review</span>{% endif %}
     {% if cast.automatic %}<span class="badge badge-info" title="Started or ended by WireLog from the payout">Automatic</span>{% endif %}

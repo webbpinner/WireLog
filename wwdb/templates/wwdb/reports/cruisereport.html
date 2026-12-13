@@ -182,6 +182,7 @@
         <thead>
             <tr>
                 <th>Start time</th>
+                <th>Deployment ID</th>
                 <th>Winch</th>
                 <th>Deployment type</th>
                 <th>Start operator</th>
@@ -200,6 +201,7 @@
         {% for cast in report.casts %}
         <tr>
             <td>{% if user.is_superuser %}<a href="{% url 'castedit' cast.pk %}">{{cast.format_startdate}}</a>{% else %}{{cast.format_startdate}}{% endif %}</td>
+            <td>{{cast.deployment_id}}</td>
             <td>{{cast.winch}}</td>
             <td>{{cast.deploymenttype}}</td>
             <td>{{cast.startoperator}}</td>

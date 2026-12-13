@@ -742,6 +742,16 @@ CASTS
 Classes related to create, update, delete, view Cast model
 """
 
+def warn_duplicate_deployment_id(request, cast):
+    """After saving a cast: warn, without refusing it, if another cast has its deployment ID."""
+    others = list(cast.same_deployment_id().order_by('startdate', 'id')[:3])
+    if others:
+        when = '; '.join(o.startdate.strftime('%Y-%m-%d %H:%M') if o.startdate else 'no start time'
+                         for o in others)
+        messages.warning(request, f'Another cast already has the deployment ID {cast.deployment_id} '
+                                  f'(started {when}). It was saved anyway: change it if that was a mistake.')
+
+
 def caststart(request):
     """Start cast (the header's button). Goes on to the cast's End cast page."""
     form = StartCastForm(request.POST or None)
@@ -750,6 +760,7 @@ def caststart(request):
         cast.startcast_get_datetime()  # A blank start time means now.
         cast.get_active_wire()
         cast.save()
+        warn_duplicate_deployment_id(request, cast)
         return redirect('castend', id=cast.pk)
     return render(request, "wwdb/casts/caststart.html", {'form': form})
 
@@ -770,6 +781,7 @@ def caststartend(request):
             cast.get_active_factorofsafety()
             cast.get_cast_duration()
             cast.save()
+            warn_duplicate_deployment_id(request, cast)
             return redirect('castreport')
         logger.debug("Cast form errors: %s", form.errors.as_json())
     return render(request, "wwdb/casts/caststartend.html", {'form': form})
@@ -799,6 +811,7 @@ def castend(request, id):
         cast.get_active_safeworkingtension()
         cast.get_active_factorofsafety()
         cast.save()
+        warn_duplicate_deployment_id(request, cast)
         cruise_package.refresh_after_cast(cast)
         return redirect('castdetail', pk=cast.pk)
     return render(request, "wwdb/casts/castend.html", {'form': form, 'cast': cast})
@@ -815,6 +828,7 @@ def castedit(request, id):
             cast.endcastcal()
             cast.get_cast_duration()
             cast.save()
+        warn_duplicate_deployment_id(request, cast)
         return redirect('castreport')
     return render(request, "wwdb/casts/castedit.html", {"form": form, "cast": cast})
 
@@ -826,6 +840,7 @@ def castmanualenter(request):
         cast = form.save(commit=False)
         cast.get_active_wire()
         cast.save()
+        warn_duplicate_deployment_id(request, cast)
         return redirect('castdetail', pk=cast.pk)
     return render(request, "wwdb/casts/castmanualenter.html", {'form': form})
 
@@ -838,6 +853,7 @@ def castmanualedit(request, id):
         cast = form.save(commit=False)
         cast.get_active_wire()
         cast.save()
+        warn_duplicate_deployment_id(request, cast)
         return redirect('castreport')
     return render(request, "wwdb/casts/castmanualedit.html", {"form": form, "cast": cast})
 

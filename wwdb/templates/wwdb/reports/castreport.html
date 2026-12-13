@@ -15,7 +15,7 @@ are on its own page (views.castdetail); the downloads have every column.
 <div class="alert alert-warning d-flex flex-wrap align-items-center" role="alert" style="gap: 12px">
     <span class="mr-auto">
         <strong>Cast in progress</strong> on {{ cast.winch|default:"no winch" }}
-        since {{ cast.startdate|date:"Y-m-d H:i" }}{% if cast.automatic %} · started by Winch Wench{% endif %}{% if cast.deploymenttype %} · {{ cast.deploymenttype }}{% endif %}
+        since {{ cast.startdate|date:"Y-m-d H:i" }}{% if cast.deployment_id %} · {{ cast.deployment_id }}{% endif %}{% if cast.automatic %} · started by Winch Wench{% endif %}{% if cast.deploymenttype %} · {{ cast.deploymenttype }}{% endif %}
         · max tension so far <strong>{% if cast.peak_so_far is not None %}{{ cast.peak_so_far|floatformat:0 }} lbs{% else %}–{% endif %}</strong>
     </span>
     <a class="btn btn-outline-secondary btn-sm" href="{% url 'castdetail' cast.pk %}">View</a>
@@ -29,7 +29,7 @@ are on its own page (views.castdetail); the downloads have every column.
     need{{ incomplete_casts|length|pluralize:"s," }} details from an operator:
     <ul class="mb-0">
         {% for cast in incomplete_casts|slice:":10" %}
-        <li><a href="{% url 'castdetail' cast.pk %}">{{ cast.winch|default:"No winch" }}, {{ cast.startdate|date:"Y-m-d H:i" }}</a>: {{ cast.missing_details|join:", " }}</li>
+        <li><a href="{% url 'castdetail' cast.pk %}">{{ cast.winch|default:"No winch" }}, {{ cast.startdate|date:"Y-m-d H:i" }}{% if cast.deployment_id %} ({{ cast.deployment_id }}){% endif %}</a>: {{ cast.missing_details|join:", " }}</li>
         {% endfor %}
         {% if incomplete_casts|length > 10 %}<li>and {{ incomplete_casts|length|add:"-10" }} more</li>{% endif %}
     </ul>
@@ -63,6 +63,7 @@ are on its own page (views.castdetail); the downloads have every column.
         <thead>
             <tr>
                 <th>Start</th>
+                <th>Deployment ID</th>
                 <th title="Duration in minutes">Min</th>
                 <th>Winch</th>
                 <th>Tension member</th>
@@ -78,6 +79,7 @@ are on its own page (views.castdetail); the downloads have every column.
             {% for cast in casts %}
             <tr class="{% if cast.flagforreview %}table-danger{% elif not cast.is_open and cast.maxtension is None or not cast.is_open and cast.maxpayout is None %}table-warning{% endif %}">
                 <td data-order="{{ cast.startdate|date:'Y-m-d H:i:s' }}"><a href="{% url 'castdetail' cast.pk %}">{{ cast.startdate|date:"Y-m-d H:i:s"|default:"No start time" }}</a></td>
+                <td>{% if cast.deployment_id %}<a href="{% url 'castdetail' cast.pk %}">{{ cast.deployment_id }}</a>{% endif %}</td>
                 <td>{{ cast.duration|default_if_none:"" }}</td>
                 <td>{{ cast.winch|default_if_none:"" }}</td>
                 <td>{{ cast.wire|default_if_none:"" }}</td>
@@ -90,7 +92,7 @@ are on its own page (views.castdetail); the downloads have every column.
                     {% url 'castedit' cast.pk as edit_url %}
                     {% url 'castmanualedit' cast.pk as alt_edit_url %}
                     {% url 'castdelete' cast.pk as delete_url %}
-                    {% include "wwdb/includes/row_actions.html" with edit_title="Edit cast (calculates max payout and tension)" alt_edit_title="Manual edit (enter payout and tension yourself)" edit_admin_message="You must be logged in as an admin to edit this cast." description=cast.startdate %}
+                    {% include "wwdb/includes/row_actions.html" with edit_title="Edit cast (calculates max payout and tension)" alt_edit_title="Manual edit (enter payout and tension yourself)" edit_admin_message="You must be logged in as an admin to edit this cast." description=cast %}
                 </td>
             </tr>
             {% endfor %}

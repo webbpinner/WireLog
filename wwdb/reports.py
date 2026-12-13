@@ -48,6 +48,8 @@ def filter_casts(data):
     casts = cast_queryset()
     if form.is_valid():
         values = form.cleaned_data
+        if values.get('deployment_id', '').strip():
+            casts = casts.filter(deployment_id__icontains=values['deployment_id'].strip())
         if values.get('deploymenttype'):
             casts = casts.filter(deploymenttype=values['deploymenttype'])
         if values.get('winch'):
@@ -82,6 +84,7 @@ def text(value):
 # (heading, value) for each column of the Casts page's table.
 CAST_TABLE_COLUMNS = [
     ('Start time', lambda c: c.startdate),
+    ('Deployment ID', lambda c: c.deployment_id),
     ('Duration (min)', lambda c: c.duration),
     ('Winch', lambda c: c.winch),
     ('Tension member', lambda c: c.wire),
@@ -123,25 +126,6 @@ UNOLS_COLUMNS = [
     ('Safe working tension (lbs)', lambda c: c.safeworkingtension),
 ]
 
-# The cruise report's cast columns.
-CRUISE_COLUMNS = [
-    ('Start time', lambda c: c.startdate),
-    ('End time', lambda c: c.enddate),
-    ('Winch', lambda c: c.active_winch),
-    ('Tension member', lambda c: c.wire),
-    ('Deployment type', lambda c: c.deploymenttype),
-    ('Start operator', lambda c: c.startoperator),
-    ('End operator', lambda c: c.endoperator),
-    ('Max tension (lbs)', lambda c: c.maxtension),
-    ('Max payout (m)', lambda c: c.maxpayout),
-    ('Payout at max tension (m)', lambda c: c.payoutmaxtension),
-    ('Meter mark at max tension', lambda c: c.metermaxtension),
-    ('Time of max tension', lambda c: c.timemaxtension),
-    ('Wet end tag', lambda c: c.wetendtag),
-    ('Dry end tag', lambda c: c.dryendtag),
-    ('Notes', lambda c: c.notes),
-]
-
 # The UNOLS tension member wire log's columns.
 UNOLS_COLUMNS = [
     ('Start time', lambda c: c.startdate),
@@ -163,6 +147,7 @@ UNOLS_COLUMNS = [
 # The cruise report's cast columns.
 CRUISE_COLUMNS = [
     ('Start time', lambda c: c.startdate),
+    ('Deployment ID', lambda c: c.deployment_id),
     ('End time', lambda c: c.enddate),
     ('Winch', lambda c: c.active_winch),
     ('Tension member', lambda c: c.wire),

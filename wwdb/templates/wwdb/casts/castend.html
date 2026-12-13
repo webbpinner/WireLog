@@ -1,7 +1,10 @@
 {% extends "wwdb/base.html" %}
 {% block content %}
 <div class="container p-4">
-    <h1 class="mb-2">End the cast</h1>
+    {% for message in messages %}
+    <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
+    {% endfor %}
+    <h1 class="mb-2">End the cast{% if cast.deployment_id %} {{ cast.deployment_id }}{% endif %}</h1>
     <p class="text-muted mb-4">
         Started {{ cast.startdate|date:"Y-m-d H:i"|default:"(no start time)" }}{% if cast.startoperator %} by {{ cast.startoperator }}{% endif %}{% if cast.winch %} on {{ cast.winch }}{% endif %}{% if cast.deploymenttype %} · {{ cast.deploymenttype }}{% endif %}
     </p>

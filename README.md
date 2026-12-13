@@ -154,6 +154,13 @@ the operator lists and can't be edited or deleted.
 To try it without a winch, `python manage.py simulate_winch` sends a simulated
 feed; its module docstring has the commands.
 
+**Deployment IDs (optional).** Each cast can carry the ship's own name for the
+deployment, for example `SKQ202611S_CTD007_0821`, entered on Start cast, End cast
+or any cast form. It's free text: WireLog warns when another cast already has the
+same ID but saves it anyway. The Casts page's **Deployment ID** filter finds casts
+whose ID contains what you type, and the ID is shown on each cast's page, the Casts
+table and the cruise report, and in their CSV files.
+
 Each UDP stream names its winch monitor's **message format** and, when the
 format has one, its **device ID**: messages from another device are refused.
 Several winches can share one address and port, for example LCI-90s all
@@ -392,6 +399,10 @@ on Windows the warning banner stays on.
 
 This setup only receives UDP sent to the machine itself, so it suits trying
 WireLog out rather than logging a real winch.
+
+For something to look at, `docker compose exec web python manage.py seed_demo` adds
+a believable two years of equipment, cruises and casts with their readings, beside
+what's there; `seed_demo --clean` removes exactly that. Back up first (see Backups).
 
 ## Not covered
 

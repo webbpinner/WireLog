@@ -1641,6 +1641,70 @@ class CastFormTests(TestCase):
         self.assertContains(response, 'data-modal-form')
 
 
+class DeploymentIdTests(CastFormTests):
+    """A cast's optional deployment ID: on its forms, warned about when another cast has it, and
+    found by the Casts page's filter."""
+
+    def start(self, deployment_id):
+        return self.client.post(reverse('caststart'), {
+            'deployment_id': deployment_id, 'startoperator': self.operator.pk, 'winch': self.winch.pk,
+            'deploymenttype': self.deployment.pk}, follow=True)
+
+    def test_start_cast_saves_it_trimmed(self):
+        from .models import Cast
+        self.assertContains(self.client.get(reverse('caststart')), 'Deployment ID')
+        response = self.start('  SKQ202611S_CTD007_0821 ')
+        cast = Cast.objects.get()
+        self.assertEqual(cast.deployment_id, 'SKQ202611S_CTD007_0821')
+        self.assertEqual(str(cast), 'SKQ202611S_CTD007_0821')
+        self.assertContains(response, 'End the cast SKQ202611S_CTD007_0821')
+        self.assertNotContains(response, 'already has the deployment ID')
+
+    def test_it_is_optional(self):
+        from .models import Cast
+        self.start('')
+        cast = Cast.objects.get()
+        self.assertEqual(cast.deployment_id, '')
+        self.assertEqual(str(cast), str(cast.startdate))
+
+    def test_a_duplicate_is_saved_with_a_warning(self):
+        from .models import Cast
+        Cast.objects.create(deployment_id='SKQ202611S_CTD007_0821', winch=self.winch,
+                            startdate=datetime(2026, 8, 21, 4, 10))
+        response = self.start('skq202611s_ctd007_0821')
+        self.assertEqual(Cast.objects.filter(deployment_id__iexact='SKQ202611S_CTD007_0821').count(), 2)
+        self.assertContains(response, 'Another cast already has the deployment ID skq202611s_ctd007_0821 '
+                                      '(started 2026-08-21 04:10)')
+
+    def test_editing_a_cast_does_not_warn_about_itself(self):
+        from .models import Cast
+        cast = Cast.objects.create(deployment_id='CTD001', winch=self.winch, startoperator=self.operator,
+                                   startdate=datetime(2026, 12, 1, 10), enddate=datetime(2026, 12, 1, 11),
+                                   endoperator=self.operator)
+        response = self.client.post(reverse('castmanualedit', args=[cast.pk]), {
+            'deployment_id': 'CTD001', 'startdate': '2026-12-01 10:00:00', 'enddate': '2026-12-01 11:00:00',
+            'startoperator': self.operator.pk, 'endoperator': self.operator.pk, 'winch': self.winch.pk,
+            'deploymenttype': self.deployment.pk}, follow=True)
+        self.assertNotContains(response, 'already has the deployment ID')
+
+    def test_commas_are_refused(self):
+        response = self.client.post(reverse('caststart'), {
+            'deployment_id': 'CTD,001', 'startoperator': self.operator.pk, 'winch': self.winch.pk})
+        self.assertContains(response, 'remove commas')
+
+    def test_casts_page_finds_and_shows_it(self):
+        from .models import Cast
+        for n, name in enumerate(('SKQ202611S_CTD007_0821', 'SKQ202611S_MC002_0822', '')):
+            Cast.objects.create(deployment_id=name, winch=self.winch, startdate=datetime(2026, 8, 21 + n, 10),
+                                enddate=datetime(2026, 8, 21 + n, 11))
+        response = self.client.get(reverse('castreport'), {'deployment_id': 'ctd007'})
+        self.assertContains(response, 'SKQ202611S_CTD007_0821')
+        self.assertNotContains(response, 'SKQ202611S_MC002_0822')
+        csv = self.client.get(reverse('cast_table_file'), {'deployment_id': 'skq202611s'}).content.decode()
+        self.assertEqual(len(csv.strip().split('\n')), 3)  # heading and the two named casts
+        self.assertIn(',SKQ202611S_MC002_0822,', csv)
+
+
 class StorageDrumTests(TestCase):
     """A tension member on no winch has been spooled onto a storage drum."""
 
@@ -3394,7 +3458,7 @@ class ReportsModuleTests(TestCase):
     def test_cast_table_csv_uses_the_filters(self):
         report = self.client.get(reverse('cast_table_file'), {'startdate': '2026-12-01'}).content.decode()
         lines = report.strip().split('\n')
-        self.assertTrue(lines[0].startswith('Start time,Duration (min),Winch,'))
+        self.assertTrue(lines[0].startswith('Start time,Deployment ID,Duration (min),Winch,'))
         self.assertEqual(len(lines), 3)
 
     def test_casts_page_has_no_report_builder(self):
@@ -3498,7 +3562,7 @@ class CastPagesTests(TestCase):
         self.assertIn('Cast in progress', html)
         self.assertIn('max tension so far <strong>1750 lbs</strong>', html)
         self.assertIn(reverse('castend', args=[open_cast.pk]), html)
-        self.assertEqual(len(re.findall(r'<th[ >]', html)), 10)
+        self.assertEqual(len(re.findall(r'<th[ >]', html)), 11)  # with the deployment ID
         self.assertIn('125%', html)
         self.assertIn('class="form-control"', html)
 
