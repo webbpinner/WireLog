@@ -48,8 +48,8 @@ def filter_casts(data):
     casts = cast_queryset()
     if form.is_valid():
         values = form.cleaned_data
-        if values.get('deployment_id', '').strip():
-            casts = casts.filter(deployment_id__icontains=values['deployment_id'].strip())
+        if values.get('cast_id', '').strip():
+            casts = casts.filter(cast_id__icontains=values['cast_id'].strip())
         if values.get('deploymenttype'):
             casts = casts.filter(deploymenttype=values['deploymenttype'])
         if values.get('winch'):
@@ -84,7 +84,7 @@ def text(value):
 # (heading, value) for each column of the Casts page's table.
 CAST_TABLE_COLUMNS = [
     ('Start time', lambda c: c.startdate),
-    ('Deployment ID', lambda c: c.deployment_id),
+    ('Cast ID', lambda c: c.cast_id),
     ('Duration (min)', lambda c: c.duration),
     ('Winch', lambda c: c.winch),
     ('Tension member', lambda c: c.wire),
@@ -147,7 +147,7 @@ UNOLS_COLUMNS = [
 # The cruise report's cast columns.
 CRUISE_COLUMNS = [
     ('Start time', lambda c: c.startdate),
-    ('Deployment ID', lambda c: c.deployment_id),
+    ('Cast ID', lambda c: c.cast_id),
     ('End time', lambda c: c.enddate),
     ('Winch', lambda c: c.active_winch),
     ('Tension member', lambda c: c.wire),

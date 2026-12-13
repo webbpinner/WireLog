@@ -13,7 +13,7 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddField(
             model_name='cast',
-            name='deployment_id',
-            field=models.CharField(blank=True, db_index=True, default='', help_text="Optional: the ship's own name for the deployment, e.g. SKQ202611S_CTD007_0821.", max_length=100, validators=[wwdb.models.validate_commas], verbose_name='Deployment ID'),
+            name='cast_id',
+            field=models.CharField(blank=True, db_index=True, default='', help_text="Optional: the ship's own name for the cast, e.g. SKQ202611S_CTD007_0821.", max_length=100, validators=[wwdb.models.validate_commas], verbose_name='Cast ID'),
         ),
     ]

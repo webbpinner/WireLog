@@ -224,11 +224,11 @@ def cast_readings_query(winch_id, start, end, by_receive_time=False):
 class Cast(models.Model):
     id = models.AutoField(db_column='Id', primary_key=True, blank=True, null=False)  
     # The techs' own name for the cast, e.g. SKQ202611S_CTD007_0821: free text, optional. Not
-    # unique: the forms warn about a duplicate (views.warn_duplicate_deployment_id) but save it.
-    deployment_id = models.CharField(
-        max_length=100, blank=True, default='', db_index=True, verbose_name='Deployment ID',
+    # unique: the forms warn about a duplicate (views.warn_duplicate_cast_id) but save it.
+    cast_id = models.CharField(
+        max_length=100, blank=True, default='', db_index=True, verbose_name='Cast ID',
         validators=[validate_commas],
-        help_text="Optional: the ship's own name for the deployment, e.g. SKQ202611S_CTD007_0821.")
+        help_text="Optional: the ship's own name for the cast, e.g. SKQ202611S_CTD007_0821.")
     startoperator = models.ForeignKey('WinchOperator', models.DO_NOTHING, db_column='StartOperatorId', null=True, related_name='startoperatorid', verbose_name="Start operator")  
     endoperator = models.ForeignKey('WinchOperator', models.DO_NOTHING, db_column='EndOperatorId', null=True, related_name='endoperatorid', verbose_name='End operator')  
     startdate = models.DateTimeField(db_column='StartDate', blank=True, null=True, verbose_name='Start date and time', validators=[MaxValueValidator(limit_value=datetime.today)])  
@@ -269,13 +269,13 @@ class Cast(models.Model):
         return reverse('castdetail', kwargs={'pk':self.pk})
 
     def __str__(self):
-        return self.deployment_id or str(self.startdate)
+        return self.cast_id or str(self.startdate)
 
-    def same_deployment_id(self):
-        """Other casts with this cast's deployment ID (case ignored): none for a blank one."""
-        if not self.deployment_id:
+    def same_cast_id(self):
+        """Other casts with this cast's cast ID (case ignored): none for a blank one."""
+        if not self.cast_id:
             return Cast.objects.none()
-        return Cast.objects.filter(deployment_id__iexact=self.deployment_id).exclude(pk=self.pk)
+        return Cast.objects.filter(cast_id__iexact=self.cast_id).exclude(pk=self.pk)
 
     @property
     def active_winch(self):

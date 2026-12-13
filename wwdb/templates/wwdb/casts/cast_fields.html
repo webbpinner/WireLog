@@ -5,9 +5,9 @@ then the checkboxes and notes. Shows only the fields the form has.
 {% endcomment %}
 {% include "wwdb/includes/form_errors.html" %}
 
-{% if 'deployment_id' in form.fields %}
+{% if 'cast_id' in form.fields %}
 <div class="form-row">
-    {% include "wwdb/includes/field.html" with field=form.deployment_id cols="col-md-5" %}
+    {% include "wwdb/includes/field.html" with field=form.cast_id cols="col-md-5" %}
 </div>
 {% endif %}
 

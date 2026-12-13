@@ -125,9 +125,9 @@ PACKAGES = {
 
 WATER = 0.87  # a steel wire's weight in water over in air
 
-# Deployment IDs, <cruise>_<code><number>_<mmdd>, numbered within the cruise by code. Bongo nets go
-# without one: the deployment ID is optional.
-DEPLOYMENT_ID_CODES = {'CTD Cast': 'CTD', 'CTD Tow-Yo': 'CTD', 'Multicore': 'MC', 'Gravity Core': 'GC',
+# Cast IDs, <cruise>_<code><number>_<mmdd>, numbered within the cruise by code. Bongo nets go
+# without one: the cast ID is optional.
+CAST_ID_CODES = {'CTD Cast': 'CTD', 'CTD Tow-Yo': 'CTD', 'Multicore': 'MC', 'Gravity Core': 'GC',
                  'Van Veen Grab': 'VVG', 'Camera Tow': 'CAM'}
 
 
@@ -472,7 +472,7 @@ class Seeder:
         total = 0
         for cruise, region, sea in self.cruises():
             count = 0
-            self.numbers = {}  # deployment ID numbers so far this cruise, by code
+            self.numbers = {}  # cast ID numbers so far this cruise, by code
             plan = self.plan_casts(cruise, region, sea)
             kink = None
             if cruise.number == 'SKQ202511S':  # the hydro wire's kink: the last CTD before the cutback
@@ -530,12 +530,12 @@ class Seeder:
             notes += '. Hard pull-out; core barrel bent'
         elif kind == 'Van Veen Grab' and rng.random() < 0.15:
             notes += '. Grab came up empty; redeployed'
-        code = DEPLOYMENT_ID_CODES.get(kind)
-        deployment_id = ''
+        code = CAST_ID_CODES.get(kind)
+        cast_id = ''
         if code:
             self.numbers[code] = self.numbers.get(code, 0) + 1
-            deployment_id = f'{cruise.number}_{code}{self.numbers[code]:03d}_{start:%m%d}'
-        cast = Cast(deployment_id=deployment_id, winch=winch, wire=wire, deploymenttype=self.deployment[kind],
+            cast_id = f'{cruise.number}_{code}{self.numbers[code]:03d}_{start:%m%d}'
+        cast = Cast(cast_id=cast_id, winch=winch, wire=wire, deploymenttype=self.deployment[kind],
                     startdate=start, enddate=end,
                     startoperator=self.wench if automatic else starter,
                     endoperator=self.wench if automatic else ender,

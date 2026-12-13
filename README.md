@@ -154,10 +154,10 @@ the operator lists and can't be edited or deleted.
 To try it without a winch, `python manage.py simulate_winch` sends a simulated
 feed; its module docstring has the commands.
 
-**Deployment IDs (optional).** Each cast can carry the ship's own name for the
-deployment, for example `SKQ202611S_CTD007_0821`, entered on Start cast, End cast
+**Cast IDs (optional).** Each cast can carry the ship's own name for the
+cast, for example `SKQ202611S_CTD007_0821`, entered on Start cast, End cast
 or any cast form. It's free text: WireLog warns when another cast already has the
-same ID but saves it anyway. The Casts page's **Deployment ID** filter finds casts
+same ID but saves it anyway. The Casts page's **Cast ID** filter finds casts
 whose ID contains what you type, and the ID is shown on each cast's page, the Casts
 table and the cruise report, and in their CSV files.
 

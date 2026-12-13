@@ -191,8 +191,8 @@ class CastForm(ModelForm):
             if name in self.fields:
                 self.fields[name].initial = bool(getattr(self.instance, name, False))
 
-    def clean_deployment_id(self):
-        return (self.cleaned_data.get('deployment_id') or '').strip()
+    def clean_cast_id(self):
+        return (self.cleaned_data.get('cast_id') or '').strip()
 
     def clean(self):
         cleaned = super().clean()
@@ -228,7 +228,7 @@ class StartCastForm(CastForm):
 
     class Meta:
         model = Cast
-        fields = ['deployment_id', 'startdate', 'startoperator', 'deploymenttype', 'winch', 'flagforreview', 'notes']
+        fields = ['cast_id', 'startdate', 'startoperator', 'deploymenttype', 'winch', 'flagforreview', 'notes']
         widgets = CAST_WIDGETS
         labels = {'startoperator': 'Operator', 'startdate': 'Start time'}
         help_texts = {'startdate': 'Leave blank to use the time you press Start cast.'}
@@ -239,7 +239,7 @@ class EndCastForm(CastForm):
 
     class Meta:
         model = Cast
-        fields = ['deployment_id', 'enddate', 'endoperator', 'wirerinse', 'flagforreview', 'notes']
+        fields = ['cast_id', 'enddate', 'endoperator', 'wirerinse', 'flagforreview', 'notes']
         widgets = CAST_WIDGETS
         labels = {'endoperator': 'Operator', 'enddate': 'End time'}
         help_texts = {'enddate': 'Leave blank to use the time you press End cast.'}
@@ -256,7 +256,7 @@ class StartEndCastForm(CastForm):
 
     class Meta:
         model = Cast
-        fields = ['deployment_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
+        fields = ['cast_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
                   'deploymenttype', 'winch', 'wirerinse', 'flagforreview', 'notes']
         widgets = CAST_WIDGETS
         labels = CAST_LABELS
@@ -273,7 +273,7 @@ class ManualCastForm(StartEndCastForm):
     (views.castmanualenter), as for every cast."""
 
     class Meta(StartEndCastForm.Meta):
-        fields = ['deployment_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
+        fields = ['cast_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
                   'deploymenttype', 'winch', 'maxtension', 'maxpayout',
                   'wirerinse', 'flagforreview', 'notes']
 
@@ -764,9 +764,9 @@ class WireRopeDataForm(ModelForm):
 
 class CastFilterForm(forms.Form):
     """The Casts page's filter bar. The end date includes the whole day."""
-    deployment_id = forms.CharField(
-        required=False, label='Deployment ID', help_text='Casts whose deployment ID contains this, case ignored.',
-        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Any deployment ID'}))
+    cast_id = forms.CharField(
+        required=False, label='Cast ID', help_text='Casts whose cast ID contains this, case ignored.',
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Any cast ID'}))
     winch = forms.ModelChoiceField(queryset=Winch.objects.all(), empty_label='All winches', required=False,
                                    widget=forms.Select(attrs={'class': 'form-control'}))
     wire = forms.ModelChoiceField(queryset=Wire.objects.all(), empty_label='All tension members', required=False,
