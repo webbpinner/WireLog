@@ -268,10 +268,18 @@ def loadcellmove_add(request):
         if request.GET.get(name, '').isdigit():
             initial[name] = int(request.GET[name])
     removing = bool(request.GET.get('remove'))
+    cell = LoadCell.objects.filter(pk=initial['load_cell']).first() if 'load_cell' in initial else None
     if removing:
         initial.pop('winch', None)
         initial.pop('sheave', None)
+    elif cell is not None and 'winch' not in initial and 'sheave' not in initial:
+        # Moving it: start from where it is now, to change
+        now = cell.install_on()
+        if now is not None:
+            initial.update({'winch': now.winch_id, 'sheave': now.sheave_id})
     form = LoadCellMoveForm(request.POST or None, initial=initial)
+    if cell is not None:
+        form.fields['load_cell'].help_text = f'Now: {cell.place}.'
     if request.method == 'POST' and form.is_valid():
         move = form.save(commit=False)
         move.enteredby = request.user
@@ -314,19 +322,30 @@ def sheavemove_add(request):
     sheaves not on another winch. ?sheave=: that sheave; with ?remove=1, into storage."""
     winch = Winch.objects.filter(pk=request.GET['winch']).first() if request.GET.get('winch', '').isdigit() else None
     sheave_id = request.GET.get('sheave', '')
+    sheave = Sheave.objects.filter(pk=sheave_id).first() if sheave_id.isdigit() else None
     initial = {'date': date.today()}
-    if sheave_id.isdigit():
-        initial['sheave'] = int(sheave_id)
+    if sheave is not None:
+        initial['sheave'] = sheave.pk
     if winch is not None and not request.GET.get('remove'):
         train = winch.sheave_train()
         initial['winch'] = winch.pk
         initial['position'] = max((s.position or 0 for s in train), default=0) + 1
+    elif sheave is not None and not request.GET.get('remove'):
+        # Moving it: start from where it is now, to change
+        now = sheave.current_move
+        if now is not None and now.winch_id:
+            initial['winch'], initial['position'] = now.winch_id, now.position
     form = SheaveMoveForm(request.POST or None, initial=initial,
-                          from_winch=winch if 'winch' in initial else None)
+                          from_winch=winch if 'winch' in initial and winch is not None else None)
+    if sheave is not None:
+        form.fields['sheave'].help_text = f'Now: {sheave.place}.'
     if request.method == 'POST' and form.is_valid():
         move = form.save(commit=False)
         move.enteredby = request.user
-        move.save()
+        with transaction.atomic():
+            for shifted in form.shifted_moves(move):
+                shifted.save()  # the sheaves after it first, so no position holds two
+            move.save()
         return redirect(sheave_return_url(request, reverse('sheavedetail', args=[move.sheave_id])))
     title = 'Remove sheave' if request.GET.get('remove') else ('Assign sheave' if winch else 'Move sheave')
     return render(request, 'wwdb/edit_form.html', {

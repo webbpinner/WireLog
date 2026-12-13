@@ -1063,7 +1063,15 @@ class SheaveMoveForm(ModelForm):
     off any other. A position holds one sheave at a time.
 
     from_winch: when assigning from a winch's page, only sheaves not on another winch are
-    offered (a sheave on another winch is moved from its own page)."""
+    offered (a sheave on another winch is moved from its own page).
+
+    A new move onto a taken position can shift that sheave, and those after it, down one
+    (shift_down): the view saves those moves with it. An edited move can't."""
+    shift_down = forms.BooleanField(
+        required=False, label='Move the sheaves at this position and after it down one',
+        help_text='Only when the position is taken: they move on the same date, so this sheave '
+                  'goes in between.',
+        widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}))
 
     class Meta:
         model = SheaveMove
@@ -1088,6 +1096,9 @@ class SheaveMoveForm(ModelForm):
         self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
         self.fields['winch'].empty_label = 'None (in storage)'
         self.fields['date'].required = True
+        if self.instance.pk:
+            del self.fields['shift_down']
+        self.shifted = []  # the sheaves shift_down moves down one: (sheave, its position)
 
     def clean(self):
         cleaned = super().clean()
@@ -1104,10 +1115,17 @@ class SheaveMoveForm(ModelForm):
                 (winch is None or before.position == position):
             raise ValidationError(f'{sheave} is already at {before.place} on that date.')
         if winch is not None:
-            taken = [s for s in winch.sheave_train(when) if s.position == position and s.pk != sheave.pk]
-            if taken:
+            train = [s for s in winch.sheave_train(when) if s.pk != sheave.pk]
+            taken = [s for s in train if s.position == position]
+            if taken and self.instance.pk:
                 self.add_error('position', f'Position {position} on {winch} has {taken[0]} on that date. '
                                            'Move it first, or choose another position.')
+            elif taken and not cleaned.get('shift_down'):
+                self.add_error('shift_down', f'Position {position} on {winch} has {taken[0]} on that date: '
+                                             'tick this to move it, and the sheaves after it, down one. '
+                                             'Or choose another position.')
+            elif taken:
+                self.shifted = [(s, s.position) for s in train if s.position >= position]
             # A load cell in this sheave would measure the winch: one at a time (#26)
             carried = [c for c in LoadCell.objects.all()
                        if (i := c.install_on(when)) is not None and i.sheave_id == sheave.pk]
@@ -1116,6 +1134,13 @@ class SheaveMoveForm(ModelForm):
                 self.add_error('winch', f'{sheave} has {carried[0]} in it, and {winch} is measured by '
                                         f'{current[0]} on that date. Take one of them out first.')
         return cleaned
+
+    def shifted_moves(self, move):
+        """The moves taking the sheaves at `move`'s position and after it down one, last first
+        (saved by the view before `move`), or []."""
+        return [SheaveMove(sheave=sheave, date=move.date, winch=move.winch, position=position + 1,
+                           enteredby=move.enteredby, notes=f'Moved down one for {move.sheave}.')
+                for sheave, position in sorted(self.shifted, key=lambda item: -item[1])]
 
 
 class LoadCellForm(ModelForm):

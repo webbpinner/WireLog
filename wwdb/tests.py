@@ -4155,9 +4155,9 @@ class SheaveEquipmentTests(TestCase):
         self.assertEqual([(s.name, s.position) for s in self.trawl.sheave_train()], [('A-frame block', 1)])
         # The dates are kept: on 2026-11-30 it was still on the CTD winch
         self.assertEqual([s.name for s in self.ctd.sheave_train(date(2026, 11, 30))], ['Level wind', 'A-frame block'])
-        # A taken position is refused
+        # A taken position is refused (unless the sheaves there move down: SheaveInsertTests)
         response = self.move(self.spare, self.ctd, 1)
-        self.assertContains(response, 'Position 1 on CTD Winch has Level wind on that date.')
+        self.assertContains(response, 'Position 1 on CTD Winch has Level wind on that date: tick this')
         # A move that changes nothing is refused
         response = self.move(self.block, self.trawl, 1, day='2026-12-02')
         self.assertContains(response, 'A-frame block (S-1) is already at Trawl Winch, position 1 on that date.')
@@ -4332,6 +4332,76 @@ class LoadCellTests(TestCase):
         self.assertIn('Load cells measuring it at once', checks)
         self.assertIn('2026-12-05', checks)
         self.assertIn('1 cast</strong> on a winch with no load cell', checks)
+
+
+class MoveFormsStartWhereItIsTests(TestCase):
+    """Moving a sheave or a load cell starts from where it is now, not from storage."""
+
+    def setUp(self):
+        from .models import LoadCell, LoadCellMove
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.winch = Winch.objects.create(name='CTD Winch')
+        self.sheave = Sheave.objects.create(name='A-frame block', tread_diameter=24)
+        SheaveMove.objects.create(sheave=self.sheave, winch=self.winch, position=2, date=date(2026, 6, 1))
+        self.cell = LoadCell.objects.create(name='Block pin')
+        LoadCellMove.objects.create(load_cell=self.cell, sheave=self.sheave, date=date(2026, 6, 1))
+
+    def test_move_sheave_starts_on_its_winch(self):
+        response = self.client.get(reverse('sheavemove_add'), {'sheave': self.sheave.pk})
+        form = response.context['form']
+        self.assertEqual((form['sheave'].value(), form['winch'].value(), form['position'].value()),
+                         (self.sheave.pk, self.winch.pk, 2))
+        self.assertContains(response, 'Now: CTD Winch, position 2.')
+        # Removing it still starts from storage
+        form = self.client.get(reverse('sheavemove_add'), {'sheave': self.sheave.pk, 'remove': 1}).context['form']
+        self.assertIsNone(form['winch'].value())
+
+    def test_move_load_cell_starts_in_its_sheave(self):
+        response = self.client.get(reverse('loadcellmove_add'), {'load_cell': self.cell.pk})
+        form = response.context['form']
+        self.assertEqual((form['winch'].value(), form['sheave'].value()), (None, self.sheave.pk))
+        self.assertContains(response, 'Now: In sheave A-frame block.')
+        form = self.client.get(reverse('loadcellmove_add'), {'load_cell': self.cell.pk, 'remove': 1}).context['form']
+        self.assertIsNone(form['sheave'].value())
+
+
+class SheaveInsertTests(TestCase):
+    """Assigning a sheave to a taken position can move that sheave and those after it down one."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.winch = Winch.objects.create(name='CTD Winch')
+        self.block = Sheave.objects.create(name='A-frame block', tread_diameter=24)
+        self.fairlead = Sheave.objects.create(name='Fairlead', tread_diameter=18)
+        SheaveMove.objects.create(sheave=self.block, winch=self.winch, position=1, date=date(2026, 6, 1))
+        SheaveMove.objects.create(sheave=self.fairlead, winch=self.winch, position=2, date=date(2026, 6, 1))
+        self.new = Sheave.objects.create(name='Level wind sheave', tread_diameter=16)
+
+    def assign(self, **more):
+        return self.client.post(f"{reverse('sheavemove_add')}?winch={self.winch.pk}", {
+            'date': '2026-12-13', 'sheave': self.new.pk, 'winch': self.winch.pk, 'position': 1, **more})
+
+    def test_a_taken_position_is_refused_unless_the_others_move_down(self):
+        self.assertContains(self.assign(), 'Position 1 on CTD Winch has A-frame block on that date: tick this '
+                                           'to move it, and the sheaves after it, down one.')
+        self.assertFalse(SheaveMove.objects.filter(sheave=self.new).exists())
+        self.assertRedirects(self.assign(shift_down='on'), reverse('winchdetail', args=[self.winch.pk]),
+                             fetch_redirect_response=False)
+        self.assertEqual([(s.name, s.position) for s in self.winch.sheave_train()],
+                         [('Level wind sheave', 1), ('A-frame block', 2), ('Fairlead', 3)])
+        self.assertEqual(self.fairlead.current_move.notes, 'Moved down one for Level wind sheave.')
+        # Before that date the train is as it was
+        self.assertEqual([s.name for s in self.winch.sheave_train(date(2026, 12, 12))], ['A-frame block', 'Fairlead'])
+
+    def test_a_free_position_moves_nothing_and_edits_cant_shift(self):
+        self.client.post(f"{reverse('sheavemove_add')}?winch={self.winch.pk}", {
+            'date': '2026-12-13', 'sheave': self.new.pk, 'winch': self.winch.pk, 'position': 3, 'shift_down': 'on'})
+        self.assertEqual([s.position for s in self.winch.sheave_train()], [1, 2, 3])
+        edit = self.client.get(reverse('sheavemove_edit', args=[self.new.current_move.pk]))
+        self.assertNotIn('shift_down', edit.context['form'].fields)
+        response = self.client.post(reverse('sheavemove_edit', args=[self.new.current_move.pk]), {
+            'date': '2026-12-13', 'sheave': self.new.pk, 'winch': self.winch.pk, 'position': 1})
+        self.assertContains(response, 'Move it first, or choose another position.')
 
 
 class LoadCellMigrationTests(TransactionTestCase):
