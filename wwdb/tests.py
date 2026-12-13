@@ -699,12 +699,107 @@ class MessageFormatTests(TestCase):
 
     def test_the_logger_and_simulator_use_the_formats(self):
         source = open('/app/listen_write.py').read()
-        self.assertIn('readings = stream["decoder"].decode(data, received_at)', source)
-        self.assertIn('stream["last_error"] = stream["parse_error"] = str(error)', source)
+        self.assertIn('routed, unclaimed = port["router"].route(data, received_at)', source)
+        self.assertIn('stream["last_error"] = stream["parse_error"] = port_error', source)
         self.assertNotIn('controller_id', source)
         from wwdb.management.commands.simulate_winch import Command
         parser = Command().create_parser('manage.py', 'simulate_winch')
         self.assertEqual(parser.parse_args(['--format', 'test-ftkn']).format, 'test-ftkn')
+
+
+class SharedPortTests(TestCase):
+    """Winches can share an address and port when each stream has its own device ID: the
+    logger routes each message by the device ID in it."""
+
+    WHEN = datetime(2026, 12, 11, 14, 0, 5)
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.winches = [Winch.objects.create(name=name) for name in ('CTD', 'Trawl', 'Hydro')]
+
+    def router(self, *device_ids):
+        from wwdb import formats
+        return formats.PortRouter([(device_id, formats.StreamDecoder(formats.get('lci90'), device_id))
+                                   for device_id in device_ids])
+
+    def test_each_message_goes_to_the_stream_with_its_device_id(self):
+        router = self.router('1', '2')
+        self.assertEqual(router.route(b'02,2026-12-11 14:00:00,150,20,1800', self.WHEN),
+                         ([('2', (datetime(2026, 12, 11, 14), 150.0, 20.0, 1800.0))], []))
+        self.assertEqual(router.route(b'1,2026-12-11 14:00:00,10,0,500', self.WHEN)[0][0][0], '1')
+
+    def test_a_device_id_no_stream_has_is_unclaimed(self):
+        router = self.router('1', '2')
+        self.assertEqual(router.route(b'3,2026-12-11 14:00:00,150,20,1800', self.WHEN), ([], ['3']))
+        self.assertEqual(router.unclaimed_error('3'), 'LCI-90: device ID 3, expected 1 or 2')
+        # One stream on its port says what it always said
+        self.assertEqual(self.router('1').unclaimed_error('2'), 'LCI-90: device ID 2, expected 1')
+
+    def test_an_invalid_message_is_a_parse_error_and_a_lone_stream_without_an_id_takes_all(self):
+        from wwdb.formats import ParseError
+        with self.assertRaisesMessage(ParseError, 'LCI-90: expected 5 comma-separated fields'):
+            self.router('1', '2').route(b'hello', self.WHEN)
+        self.assertEqual(self.router('').route(b'9,2026-12-11 14:00:00,1,0,0', self.WHEN)[0][0][0], '')
+        self.assertEqual(self.router().route(b'anything', self.WHEN), ([], []))
+
+    def test_speeds_are_worked_out_for_each_stream_separately(self):
+        from wwdb import formats
+
+        class NoSpeed(formats.MessageFormat):
+            key, name, has_device_id = 'test-nospeed', 'Test no speed', True
+
+            def parse(self, text):
+                device, payout = text.split(';')
+                return [formats.Reading(payout=float(payout), tension=0, device_id=device)]
+
+        router = formats.PortRouter([(key, formats.StreamDecoder(NoSpeed(), key)) for key in 'ab'])
+        router.route(b'a;100', self.WHEN)
+        router.route(b'b;500', self.WHEN)
+        (key, (_, _, speed, _)), = router.route(b'a;101', self.WHEN + timedelta(seconds=6))[0]
+        self.assertEqual((key, speed), ('a', 10.0))  # 1 m in 6 s, not 400 m from b's payout
+
+    def post(self, winch, device_id, port=5000, message_format='lci90', stream=None):
+        url = reverse('udpstream_edit', args=[stream.pk]) if stream else \
+            f"{reverse('udpstream_add')}?winch={winch.pk}"
+        return self.client.post(url, {'winch': winch.pk, 'listen_address': '0.0.0.0', 'port': port,
+                                      'message_format': message_format, 'device_id': device_id,
+                                      'enabled': 'on'})
+
+    def test_streams_with_their_own_device_ids_share_a_port(self):
+        ctd, trawl, hydro = self.winches
+        for winch, device_id in ((ctd, '1'), (trawl, '2'), (hydro, '3')):
+            self.assertEqual(self.post(winch, device_id).status_code, 302)
+        self.assertEqual(UDPStream.objects.filter(port=5000, enabled=True).count(), 3)
+        # Editing one keeps it on the port
+        stream = trawl.udp_streams.get()
+        self.assertEqual(self.post(trawl, '4', stream=stream).status_code, 302)
+
+    def test_a_shared_port_needs_a_device_id_on_every_stream_each_its_own(self):
+        ctd, trawl, hydro = self.winches
+        self.post(ctd, '1')
+        for device_id, error in (('', 'Streams can share a port only when each has a device ID'),
+                                 ('01', 'CTD already listens on this address and port for device ID 1')):
+            with self.subTest(device_id=device_id):
+                self.assertContains(self.post(trawl, device_id), error)
+        # A stream with no device ID keeps its port to itself
+        self.post(hydro, '', port=5001)
+        self.assertContains(self.post(trawl, '2', port=5001),
+                            'Streams can share a port only when each has a device ID')
+        self.assertFalse(trawl.udp_streams.exists())
+
+    def test_a_shared_port_has_one_format_and_disabled_streams_dont_count(self):
+        from wwdb import formats
+        ctd, trawl, hydro = self.winches
+        self.post(ctd, '1')
+        with patch.dict(formats.FORMATS, {FeetAndKilonewtons.key: FeetAndKilonewtons()}):
+            self.assertContains(self.post(trawl, '2', message_format='test-ftkn'),
+                                'Streams sharing a port must all use the same message format')
+            # A format without device IDs can't share at all
+            self.post(hydro, '', port=5001, message_format='test-ftkn')
+            self.assertContains(self.post(trawl, '', port=5001, message_format='test-ftkn'),
+                                "Test ft/kN messages don&#x27;t name their device")
+        UDPStream.objects.filter(winch=ctd).update(enabled=False)
+        self.assertEqual(self.post(trawl, '').status_code, 302)
 
 
 class StreamFormatMigrationTests(TransactionTestCase):

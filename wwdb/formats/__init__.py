@@ -105,31 +105,78 @@ class StreamDecoder:
         self.device_id = (device_id or '').strip()
         self.last = None  # (time, payout) of the last reading, for a speed
 
-    def decode(self, data, received_at):
-        """The readings in a datagram, as (time, payout, speed, tension). Raises ParseError,
-        its message naming the format, for an invalid message or another device's."""
+    def parse(self, data):
+        """The Readings in a datagram, any device's. ParseError, naming the format, for an
+        invalid message."""
         try:
             text = data.decode('utf-8').strip() if isinstance(data, bytes) else data.strip()
         except UnicodeDecodeError:
             raise ParseError(f'{self.format.name}: not text') from None
         try:
-            readings = self.format.parse(text)
+            return self.format.parse(text)
         except ParseError as error:
             raise ParseError(f'{self.format.name}: {error}') from None
+
+    def claims(self, reading):
+        """Whether a reading is this stream's: from its device, or any device if it has none."""
+        return not (self.format.has_device_id and self.device_id) or \
+            self.format.same_device(reading.device_id, self.device_id)
+
+    def convert(self, reading, received_at):
+        """A reading of this stream's as (time, payout, speed, tension)."""
+        time = reading.time or received_at
+        speed = reading.speed
+        if speed is None:
+            speed = 0.0
+            if self.last is not None:
+                seconds = (received_at - self.last[0]).total_seconds()
+                if seconds > 0:
+                    speed = (reading.payout - self.last[1]) / seconds * 60
+        self.last = (received_at, reading.payout)
+        return time, reading.payout, speed, reading.tension
+
+    def decode(self, data, received_at):
+        """The readings in a datagram, as (time, payout, speed, tension). Raises ParseError,
+        its message naming the format, for an invalid message or another device's."""
         out = []
-        for reading in readings:
-            if self.format.has_device_id and self.device_id and \
-                    not self.format.same_device(reading.device_id, self.device_id):
+        for reading in self.parse(data):
+            if not self.claims(reading):
                 raise ParseError(f'{self.format.name}: device ID {reading.device_id}, '
                                  f'expected {self.device_id}')
-            time = reading.time or received_at
-            speed = reading.speed
-            if speed is None:
-                speed = 0.0
-                if self.last is not None:
-                    seconds = (received_at - self.last[0]).total_seconds()
-                    if seconds > 0:
-                        speed = (reading.payout - self.last[1]) / seconds * 60
-            self.last = (received_at, reading.payout)
-            out.append((time, reading.payout, speed, reading.tension))
+            out.append(self.convert(reading, received_at))
         return out
+
+
+class PortRouter:
+    """The streams listening on one address and port. Several winches can share a port when
+    their monitors name themselves in each message (a device ID, e.g. the LCI-90's
+    controller ID): each stream then has its own, and each reading goes to the stream whose
+    device ID it carries. One stream with no device ID takes everything on its port.
+
+    streams: [(key, StreamDecoder)], all in the same format (forms.UDPStreamForm checks)."""
+
+    def __init__(self, streams):
+        self.streams = list(streams)
+
+    def route(self, data, received_at):
+        """A datagram's readings, as ([(key, (time, payout, speed, tension))], unclaimed):
+        unclaimed is the device IDs of readings no stream on the port claims. ParseError for a
+        message that isn't valid (no stream can be told which it was)."""
+        if not self.streams:
+            return [], []
+        readings = self.streams[0][1].parse(data)
+        routed, unclaimed = [], []
+        for reading in readings:
+            for key, decoder in self.streams:
+                if decoder.claims(reading):
+                    routed.append((key, decoder.convert(reading, received_at)))
+                    break
+            else:
+                unclaimed.append(str(reading.device_id))
+        return routed, unclaimed
+
+    def unclaimed_error(self, device_id):
+        """What an unclaimed message says: the device ID, and the ones on this port."""
+        name = self.streams[0][1].format.name if self.streams else 'Message'
+        expected = ' or '.join(decoder.device_id for _, decoder in self.streams if decoder.device_id)
+        return f'{name}: device ID {device_id}, expected {expected}'

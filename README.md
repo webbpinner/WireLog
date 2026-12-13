@@ -121,7 +121,7 @@ winches send to, for example with `ufw`:
 
 ```sh
 sudo ufw allow 8001/tcp
-sudo ufw allow 5000/udp    # one rule per winch UDP port
+sudo ufw allow 5000/udp    # one rule per UDP port the winches use
 ```
 
 ### 8. Configure the winches
@@ -156,6 +156,12 @@ feed; its module docstring has the commands.
 
 Each UDP stream names its winch monitor's **message format** and, when the
 format has one, its **device ID**: messages from another device are refused.
+Several winches can share one address and port, for example LCI-90s all
+broadcasting to port 5000, when each of their streams has its own device ID
+and they all use the same format: the logger reads each message's device ID
+and logs it to that winch. A stream with no device ID needs its port to
+itself. A message whose device ID no stream on its port has is shown as an
+error for the winches on that port.
 Formats are built in, one per controller model (`wwdb/formats/`); the
 module's docstring says how to add one. Parse errors show, naming the
 format, on System › Logging status and the winch's page.

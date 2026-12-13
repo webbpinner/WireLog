@@ -1522,7 +1522,8 @@ class UDPStreamForm(ModelForm):
         # What the device ID is, for each format that has one
         each = ' '.join(f'{f.name}: {f.device_id_help}' for f in formats.FORMATS.values() if f.has_device_id)
         self.fields['device_id'].help_text = f'{each} Messages from another device are refused. ' \
-                                             'Leave blank to accept any.'
+                                             'Leave blank to accept any. Winches can share an ' \
+                                             'address and port when each has its own device ID.'
 
     def clean_device_id(self):
         device_id = (self.cleaned_data.get('device_id') or '').strip()
@@ -1544,28 +1545,47 @@ class UDPStreamForm(ModelForm):
         port = cleaned_data.get('port')
         enabled = cleaned_data.get('enabled')
 
-        # Only enabled streams need to have unique address/port combinations.
+        # Enabled streams may share an address and port only when the logger can tell their
+        # messages apart: one format that names the device, and a different device ID on each
         if enabled and listen_address and port:
-            conflicting_streams = UDPStream.objects.filter(
-                enabled=True,
-                listen_address=listen_address,
-                port=port,
-            )
-
-            # Exclude this stream when editing an existing record.
+            others = UDPStream.objects.filter(enabled=True, listen_address=listen_address, port=port) \
+                .select_related('winch')
             if self.instance.pk:
-                conflicting_streams = conflicting_streams.exclude(
-                    pk=self.instance.pk
-                )
-
-            if conflicting_streams.exists():
-                raise ValidationError(
-                    'An enabled UDP stream already uses this listen '
-                    'address and port combination. Choose a different '
-                    'address or port, or disable the other stream.'
-                )
+                others = others.exclude(pk=self.instance.pk)
+            self.check_shared_port(list(others), cleaned_data.get('message_format'),
+                                   cleaned_data.get('device_id') or '')
 
         return cleaned_data
+
+    @staticmethod
+    def check_shared_port(others, message_format, device_id):
+        """ValidationError unless a stream in this format with this device ID can share its
+        address and port with the enabled streams `others`."""
+        if not others:
+            return
+        where = ', '.join(f'{other.winch}' for other in others)
+        chosen = formats.FORMATS.get(message_format)
+        if any(other.message_format != message_format for other in others):
+            raise ValidationError(
+                f'This address and port are used by {where} in another message format. Streams '
+                'sharing a port must all use the same message format.')
+        if chosen is None or not chosen.has_device_id:
+            raise ValidationError(
+                f'An enabled UDP stream already uses this listen address and port ({where}). '
+                f'{chosen.name if chosen else "This format"} messages don\'t name their device, '
+                'so the port can\'t be shared. Choose a different address or port, or disable the '
+                'other stream.')
+        if not device_id or any(not other.device_id for other in others):
+            raise ValidationError(
+                f'This address and port are used by {where}. Streams can share a port only '
+                f'when each has a device ID, so the logger can tell their messages apart '
+                f'({chosen.name}: {chosen.device_id_help})')
+        for other in others:
+            if chosen.same_device(other.device_id, device_id):
+                raise ValidationError(
+                    f'{other.winch} already listens on this address and port for device ID '
+                    f'{other.device_id}. Give each stream on a port its own device ID.')
+
 
 class WinchLoggingForm(ModelForm):
 

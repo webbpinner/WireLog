@@ -193,13 +193,13 @@ def stream_key(stream):
     return (stream.listen_address, stream.port)
 
 
-def create_udp_socket(stream):
+def create_udp_socket(listen_address, port):
     """Create and bind a nonblocking UDP socket."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((stream.listen_address, stream.port))
+        sock.bind((listen_address, port))
         sock.setblocking(False)
         return sock
     except OSError:
@@ -207,10 +207,55 @@ def create_udp_socket(stream):
         raise
 
 
+def all_streams():
+    """Every stream the logger is listening for, across all its ports."""
+    return [stream for port in sockets for stream in port["streams"]]
+
+
+def new_stream_entry(stream):
+    """What the logger keeps about one stream (one winch on a port)."""
+    return {
+        "winch_id": stream.winch_id,
+        # What the monitor sends, and which device it is (wwdb/formats)
+        **stream_decoding(stream),
+        "listen_address": stream.listen_address,
+        "port": stream.port,
+        "last_received": None,
+        "last_written": None,
+        "last_error": None,
+        # The latest reading parsed, before the idle filter: the live dashboard's feed.
+        "latest": None,
+    }
+
+
+def set_port_streams(port, configured):
+    """Bring a port's streams in line with its configured ones, keeping the status of each
+    winch still on it, and route its messages among them."""
+    current = {entry["winch_id"]: entry for entry in port["streams"]}
+    entries = []
+    for stream in configured:
+        entry = current.get(stream.winch_id)
+        if entry is None:
+            entry = new_stream_entry(stream)
+            print(f"Now listening for winch {stream.winch_id} on "
+                  f"{stream.listen_address}:{stream.port}"
+                  + (f", device ID {stream.device_id}" if stream.device_id else ""))
+        elif (entry["message_format"], entry["device_id"]) != (stream.message_format, stream.device_id):
+            # Its format or device ID was edited; no new socket needed.
+            entry.update(stream_decoding(stream))
+        entries.append(entry)
+    for winch_id in set(current) - {entry["winch_id"] for entry in entries}:
+        print(f"Stopped listening for winch {winch_id} on {port['listen_address']}:{port['port']}")
+    port["streams"] = entries
+    port["router"] = formats.PortRouter([(entry, entry["decoder"]) for entry in entries])
+
+
 def sync_udp_sockets():
     """
-    Reconcile running sockets with the enabled Django configuration.
-    Keep unchanged sockets open and retain old sockets if replacements fail.
+    Reconcile running sockets with the enabled Django configuration: one socket for each
+    address and port, serving every winch whose stream uses it (several can share a port
+    when each has its own device ID). Keep unchanged sockets open, and keep listening on
+    a port when its winches change.
     """
     global sockets
     global winch_logging_settings
@@ -220,88 +265,41 @@ def sync_udp_sockets():
     auto_casts.load()
 
     configured_streams = load_udp_streams()
-    desired = {
-        stream_key(stream): stream
-        for stream in configured_streams
-    }
+    desired = {}
+    for stream in configured_streams:
+        desired.setdefault(stream_key(stream), []).append(stream)
 
     existing = {
         (item["listen_address"], item["port"]): item
         for item in sockets
     }
 
-    # Open sockets for new configurations before closing old ones.
-    # This avoids losing an existing listener if a new bind fails.
-    for key, stream in desired.items():
-        current = existing.get(key)
+    for key, streams in desired.items():
+        port = existing.get(key)
 
-        if current and current["winch_id"] == stream.winch_id:
-            # Its format or device ID may have been edited; no new socket needed.
-            if (current["message_format"], current["device_id"]) != (stream.message_format, stream.device_id):
-                current.update(stream_decoding(stream))
-            continue
+        if port is None:
+            try:
+                sock = create_udp_socket(*key)
+            except OSError as error:
+                print(f"Could not listen on {key[0]}:{key[1]}: {error}")
+                continue
+            port = {"socket": sock, "listen_address": key[0], "port": key[1], "streams": []}
+            sockets.append(port)
 
-        try:
-            sock = create_udp_socket(stream)
-        except OSError as error:
-            print(
-                f"Could not listen on {stream.listen_address}:"
-                f"{stream.port}: {error}"
-            )
-            continue
+        set_port_streams(port, streams)
 
-        sockets.append({
-            "socket": sock,
-            "winch_id": stream.winch_id,
-            # What the monitor sends, and which device it is (wwdb/formats)
-            **stream_decoding(stream),
-            "listen_address": stream.listen_address,
-            "port": stream.port,
- 	    "last_received": None,
-       	    "last_written": None,
-            "last_error": None,
-            # The latest reading parsed, before the idle filter: the live dashboard's feed.
-            "latest": None,
-        })
-
-        print(
-            f"Now listening for winch {stream.winch_id} "
-            f"on {stream.listen_address}:{stream.port}"
-        )
-
-    # Remove obsolete sockets, but retain them if a replacement
-    # for the same address and port could not be opened.
-    desired_keys = set(desired)
-
-    for item in list(sockets):
-        key = (item["listen_address"], item["port"])
-        configured = desired.get(key)
-
-        if configured is None:
-            item["socket"].close()
-            sockets.remove(item)
+    for port in list(sockets):
+        key = (port["listen_address"], port["port"])
+        if key not in desired:
+            port["socket"].close()
+            sockets.remove(port)
             print(f"Stopped listening on {key[0]}:{key[1]}")
-
-        elif configured.winch_id != item["winch_id"]:
-            # A replacement for this key was successfully opened
-            # if another socket for this key now has the new winch ID.
-            replacement_exists = any(
-                other is not item
-                and (other["listen_address"], other["port"]) == key
-                and other["winch_id"] == configured.winch_id
-                for other in sockets
-            )
-
-            if replacement_exists:
-                item["socket"].close()
-                sockets.remove(item)
-                print(f"Stopped old listener on {key[0]}:{key[1]}")
 
     if not configured_streams:
         print("No enabled UDP streams configured.")
 
 def stream_decoding(stream):
-    """A stream's format, device ID and decoder, for its socket's entry."""
+    """A stream's format, device ID and decoder, for its entry."""
     return {
         "message_format": stream.message_format,
         "device_id": stream.device_id,
@@ -317,15 +315,17 @@ def write_status_file():
         "streams": [
             {
                 "winch_id": stream["winch_id"],
-                "listen_address": stream["listen_address"],
-                "port": stream["port"],
-                "listening": not stream["socket"]._closed,
+                "listen_address": port["listen_address"],
+                "port": port["port"],
+                "device_id": stream["device_id"],
+                "listening": not port["socket"]._closed,
                 "last_received": stream["last_received"],
                 "last_written": stream["last_written"],
                 "last_error": stream["last_error"],
                 "latest": stream.get("latest"),
             }
-            for stream in sockets
+            for port in sockets
+            for stream in port["streams"]
         ],
         "grafana_live": grafana_live.get_stats() if grafana_live else None,
     }
@@ -485,7 +485,7 @@ def flush_expired_bins(now):
             record, periodic = state["bin_pending_records"][0]
 
             if not write_record_to_mysql(record):
-                for stream in sockets:
+                for stream in all_streams():
                     if stream["winch_id"] == winch_id:
                         stream["last_error"] = "MySQL write failed"
 
@@ -497,7 +497,7 @@ def flush_expired_bins(now):
 
             timestamp = datetime.now().isoformat(timespec="seconds")
 
-            for stream in sockets:
+            for stream in all_streams():
                 if stream["winch_id"] == winch_id:
                     stream["last_written"] = timestamp
                     stream["last_error"] = None
@@ -519,6 +519,7 @@ if grafana_live:
 # UDP SOCKETS
 # ============================================================
 
+# One entry for each address and port: its socket, and the streams (winches) on it.
 sockets = []
 
 # Shared processing state for each winch.
@@ -529,6 +530,89 @@ winch_logging_settings = {}
 
 # Casts started and ended from the payout, as Winch Wench (wwdb/auto_casts.py).
 auto_casts = AutoCasts()
+
+
+def process_reading(stream, reading, received_at, now):
+    """One reading of a stream's: to the live dashboard, Grafana, automatic casts, and (past
+    the idle filter and binning) MySQL."""
+    date_time, payout, speed, tension = reading
+
+    # From here on, the winch is identified by its database id,
+    # which is what readings are stored and looked up under.
+    winch_id = stream["winch_id"]
+
+    # The live dashboard shows every reading, idle or not.
+    stream["latest"] = {
+        "time": date_time.isoformat(timespec="seconds"),
+        "received_at": received_at.isoformat(timespec="milliseconds"),
+        "payout": payout,
+        "speed": speed,
+        "tension": tension,
+    }
+
+    # Grafana Live gets every reading, idle or not, before the
+    # idle filter and binning decide what is stored in MySQL.
+    if grafana_live:
+        grafana_live.write_reading(
+            winch_id,
+            winch_logging_settings.get(winch_id, {}).get(
+                "name", f"winch_{winch_id}"),
+            payout,
+            speed,
+            tension,
+        )
+
+    # Automatic casts see every reading too, on the server's clock
+    # like the cast's start and end.
+    auto_casts.reading(winch_id, received_at, payout)
+
+    # Determine whether this measurement represents activity.
+    active = check_winch_activity(winch_id, tension, speed, now)
+
+    periodic = False
+
+    if not active:
+        if not should_log_inactive(winch_id, now):
+            return
+
+        periodic = True
+
+    # Tension stays at index 4: binning keeps each bin's highest.
+    record = (
+        winch_id,
+        date_time,
+        payout,
+        speed,
+        tension,
+        received_at,
+    )
+
+    settings = winch_logging_settings.get(winch_id, {})
+
+    # Send eligible measurements to the binning system.
+    if settings.get("binning_enabled", False):
+        add_record_to_bin(winch_id, record, now, periodic=periodic)
+
+        print(
+            f"Queued winch {winch_id}: "
+            f"payout={payout}, speed={speed}, tension={tension}"
+        )
+
+    # Write immediately when binning is disabled.
+    elif write_record_to_mysql(record):
+        stream["last_written"] = datetime.now().isoformat(timespec="seconds")
+        stream["last_error"] = None
+
+        # Reset the inactive logging interval after every successful write.
+        get_winch_logging_state(winch_id)["last_periodic_log"] = now
+
+        print(
+            f"Logged winch {winch_id}: "
+            f"payout={payout}, speed={speed}, tension={tension}"
+        )
+    else:
+        stream["last_error"] = "MySQL write failed"
+
 
 # Load the initial configuration and open its sockets.
 sync_udp_sockets()
@@ -553,127 +637,46 @@ while True:
 
         last_config_reload = now
 
-    for stream in sockets:
-
-        sock = stream["socket"]
+    for port in sockets:
 
         try:
-            data, address = sock.recvfrom(4096)
-            stream["last_received"] = datetime.now().isoformat(timespec="seconds")
-
+            data, address = port["socket"].recvfrom(4096)
         except BlockingIOError:
-
             continue
 
-
+        # When the logger got it, on the server's clock: stored beside
+        # the display's time, whose clock may be off (see clock_offset).
+        received_at = datetime.now()
+        received_text = received_at.isoformat(timespec="seconds")
+        streams = port["streams"]
 
         try:
-            # When the logger got it, on the server's clock: stored beside
-            # the display's time, whose clock may be off (see clock_offset).
-            received_at = datetime.now()
-            try:
-                readings = stream["decoder"].decode(data, received_at)
-            except formats.ParseError as error:
-                # Kept until a good message arrives, for Logging status and the winch page
-                stream["last_error"] = stream["parse_error"] = str(error)
-                print(f"Invalid message on port {stream['port']} from {address}: {error}")
-                continue
+            routed, unclaimed = port["router"].route(data, received_at)
+        except formats.ParseError as error:
+            routed, unclaimed = [], []
+            port_error = str(error)
+        else:
+            port_error = port["router"].unclaimed_error(unclaimed[0]) if unclaimed else None
+
+        if port_error:
+            # Kept until each winch's next good message, for Logging status and the winch
+            # page. A message that can't be read, or whose device ID no stream on the port
+            # has, can't be told apart: it's every winch's on the port.
+            if len(streams) == 1:
+                streams[0]["last_received"] = received_text
+            for stream in streams:
+                stream["last_error"] = stream["parse_error"] = port_error
+            print(f"Invalid message on port {port['port']} from {address}: {port_error}")
+
+        for stream, reading in routed:
+            stream["last_received"] = received_text
             if stream["parse_error"] and stream["last_error"] == stream["parse_error"]:
                 stream["last_error"] = None
             stream["parse_error"] = None
-
-            # From here on, the winch is identified by its database id,
-            # which is what readings are stored and looked up under.
-            winch_id = stream["winch_id"]
-
-            # Most formats send one reading per message; some several.
-            for date_time, payout, speed, tension in readings:
-                # The live dashboard shows every reading, idle or not.
-                stream["latest"] = {
-                    "time": date_time.isoformat(timespec="seconds"),
-                    "received_at": received_at.isoformat(timespec="milliseconds"),
-                    "payout": payout,
-                    "speed": speed,
-                    "tension": tension,
-                }
-
-                # Grafana Live gets every reading, idle or not, before the
-                # idle filter and binning decide what is stored in MySQL.
-                if grafana_live:
-                    grafana_live.write_reading(
-                        winch_id,
-                        winch_logging_settings.get(winch_id, {}).get(
-                            "name", f"winch_{winch_id}"),
-                        payout,
-                        speed,
-                        tension,
-                    )
-
-                # Automatic casts see every reading too, on the server's clock
-                # like the cast's start and end.
-                auto_casts.reading(winch_id, received_at, payout)
-
-                # Determine whether this measurement represents activity.
-                active = check_winch_activity(
-                    winch_id, tension, speed, now
-                )
-
-                periodic = False
-
-                if not active:
-                    if not should_log_inactive(winch_id, now):
-                        continue
-
-                    periodic = True
-
-                # Tension stays at index 4: binning keeps each bin's highest.
-                record = (
-                    winch_id,
-                    date_time,
-                    payout,
-                    speed,
-                    tension,
-                    received_at,
-                )
-
-                settings = winch_logging_settings.get(winch_id, {})
-
-                # Send eligible measurements to the binning system.
-                if settings.get("binning_enabled", False):
-                    add_record_to_bin(
-                        winch_id,
-                        record,
-                        now,
-                        periodic=periodic
-                    )
-
-                    print(
-                        f"Queued winch {winch_id}: "
-                        f"payout={payout}, speed={speed}, tension={tension}"
-                    )
-
-                else:
-                    # Write immediately when binning is disabled.
-                    if write_record_to_mysql(record):
-                        stream["last_written"] = datetime.now().isoformat(
-                            timespec="seconds"
-                        )
-                        stream["last_error"] = None
-
-                        # Reset the inactive logging interval after every successful write.
-                        get_winch_logging_state(winch_id)["last_periodic_log"] = now
-
-                        print(
-                            f"Logged winch {winch_id}: "
-                            f"payout={payout}, speed={speed}, tension={tension}"
-                        )
-                    else:
-                        stream["last_error"] = "MySQL write failed"
-
-        except (ValueError, UnicodeDecodeError) as error:
-            print(
-                f"Invalid UDP data from {address}: {error}"
-            )
+            try:
+                process_reading(stream, reading, received_at, now)
+            except (ValueError, UnicodeDecodeError) as error:
+                print(f"Invalid UDP data from {address}: {error}")
 
     # Flush completed data bins, even when no UDP packets arrive.
     try:
