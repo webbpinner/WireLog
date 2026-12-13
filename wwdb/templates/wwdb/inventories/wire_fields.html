@@ -20,13 +20,10 @@ breaking load.
 </div>
 
 <div class="form-row">
-    {% if 'location' in form.fields %}
-    {% include "wwdb/includes/field.html" with field=form.location cols="col-md-6" %}
-    {% include "wwdb/includes/field.html" with field=form.winch help='Choose "None (on a storage drum)" if it is not on a winch.' cols="col-md-6" %}
+    {% if 'winch' in form.fields %}
+    {% include "wwdb/includes/field.html" with field=form.winch help="A tension member is always on a drum: a winch's, or a storage drum." cols="col-md-12" %}
     {% else %}
-    {% include "wwdb/includes/readonly_field.html" with label="Location" value=move.location %}
-    {% if move and not move.winch %}{% include "wwdb/includes/readonly_field.html" with label="Winch" value="None (on a storage drum)" help='Changed by <a href="'|add:move_url|add:'">moving it</a>.' %}
-    {% else %}{% include "wwdb/includes/readonly_field.html" with label="Winch" value=move.winch help='Changed by <a href="'|add:move_url|add:'">moving it</a>.' %}{% endif %}
+    {% include "wwdb/includes/readonly_field.html" with label="On" value=move.place|default:"—" help='Changed by <a href="'|add:move_url|add:'">moving it</a>.' cols="col-md-12" %}
     {% endif %}
 </div>
 
@@ -66,6 +63,6 @@ breaking load.
     {% include "wwdb/includes/field.html" with field=form.lubrication_interval_months help=form.lubrication_interval_months.help_text cols="col-md-6" %}
 </div>
 
-{% include "wwdb/includes/field.html" with field=form.status %}
+
 
 {% include "wwdb/includes/field.html" with field=form.notes %}

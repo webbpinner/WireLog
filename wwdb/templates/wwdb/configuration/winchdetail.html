@@ -19,12 +19,11 @@ One winch: its details, UDP streams and logging settings together
 
 <div class="d-flex flex-wrap align-items-center mb-4" style="gap: 12px">
     <h1 class="mb-0">{{ winch.name }}</h1>
-    {% if winch.status %}
-    <span class="badge badge-success">Active</span>
-    {% else %}
-    <span class="badge badge-secondary">Inactive</span>
+    {% include "wwdb/includes/state_badge.html" %}
+    {% if state.details %}<span class="text-muted small">{{ state.details|capfirst }}</span>{% endif %}
+    {% if user.is_authenticated and not state.is_retired %}
+    <button type="button" class="btn btn-outline-primary btn-sm ml-auto" data-form-url="{{ state_url }}" data-title="Change the state of {{ winch.name }}">Change state</button>
     {% endif %}
-    <span class="text-muted small">{{ winch.status|yesno:"Can be chosen,Can't be chosen,Can't be chosen" }} for new casts and wire assignments</span>
 </div>
 
 <div class="row">
@@ -262,5 +261,36 @@ One winch: its details, UDP streams and logging settings together
     </div>
 </div>
 
-{% include "wwdb/includes/delete_modal.html" with message="Are you sure you want to delete this UDP stream? Previously logged data is kept." admin_message="You must be logged in as an admin to delete a UDP stream." %}
+{# Its states (equipment_state): what's on it goes with it #}
+<div class="card mb-4">
+    <h2 class="card-header h5">State history</h2>
+    {% if state_moves %}
+    <div class="table-responsive">
+        <table class="table table-sm mb-0">
+            <thead><tr><th>Date</th><th>State</th><th>Entered by</th><th>Notes</th>{% if user.is_superuser %}<th class="actions-col">Actions</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for m in state_moves %}
+            <tr>
+                <td>{{ m.date|date:"Y-m-d"|default:"Before records began" }}</td>
+                <td>{{ m.place }}{% if m.service_details %} <span class="text-muted small">({{ m.service_details }})</span>{% endif %}</td>
+                <td>{{ m.enteredby|default:"" }}</td>
+                <td>{{ m.notes }}</td>
+                {% if user.is_superuser %}
+                <td class="actions-col">
+                    {% url 'winchmove_edit' m.pk as edit_url %}
+                    {% if m.pk in undoable %}{% url 'winchmove_delete' m.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
+                    {% include "wwdb/includes/row_actions.html" with edit_title="Edit winch state" description=m.place delete_mode="htmx" %}
+                </td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="card-body text-muted mb-0">In use since it was added: no state changes recorded.</p>
+    {% endif %}
+</div>
+
+{% include "wwdb/includes/delete_modal.html" with message="Are you sure? A UDP stream's previously logged data is kept; a winch state move can be recorded again." admin_message="You must be logged in as an admin to do this." %}
 {% endblock content %}

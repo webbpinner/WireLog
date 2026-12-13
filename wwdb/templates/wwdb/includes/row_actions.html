@@ -6,9 +6,9 @@ through the delete dialog (wwdb/includes/delete_modal.html).
 Build the URLs first, then include this in the row's last cell:
 
     <td class="actions-col">
-        {% url 'locationedit' location.pk as edit_url %}
-        {% url 'locationdelete' location.pk as delete_url %}
-        {% include "wwdb/includes/row_actions.html" with edit_title="Edit location" description=location.location %}
+        {% url 'wireropedataedit' wirerope.pk as edit_url %}
+        {% url 'wireropedatadelete' wirerope.pk as delete_url %}
+        {% include "wwdb/includes/row_actions.html" with edit_title="Edit wire type" description=wirerope.name %}
     </td>
 
 and give the table a last header cell:

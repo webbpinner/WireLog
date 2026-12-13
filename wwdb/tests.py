@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from .forms import StartCastForm
 from .models import (
-    Breaktest, Cast, Cruise, DeploymentType, Location, Lubrication, LubricationType, SiteSettings,
+    Breaktest, Cast, Cruise, DeploymentType, Lubrication, LubricationType, SiteSettings,
     Sheave, SheaveMove, UDPStream, Winch, WinchOperator, Wire, WireLocation, WireRopeData,
 )
 
@@ -77,7 +77,8 @@ class EveryPageLoadsTests(TestCase):
             extra = {'UDPStream': {'winch': cls.winch, 'port': 5000},
                      'Sheave': {'tread_diameter': 16},
                      'SheaveMove': {'sheave_id': 1, 'winch': cls.winch, 'position': 1},
-                     'LoadCellMove': {'load_cell_id': 1, 'winch': cls.winch}}.get(model.__name__, {})
+                     'LoadCellMove': {'load_cell_id': 1, 'winch': cls.winch},
+                     'WinchMove': {'winch': cls.winch, 'state': 'in_use'}}.get(model.__name__, {})
             with transaction.atomic():
                 model.objects.create(**extra)
 
@@ -185,7 +186,6 @@ class DeleteTests(TestCase):
     DELETES = [
         ('wiredelete', Wire),
         ('wireropedatadelete', WireRopeData),
-        ('locationdelete', Location),
     ]
     # (URL name, model) for the class-based DeleteViews.
     CLASS_DELETES = [
@@ -245,18 +245,13 @@ class ActiveStatusTests(TestCase):
         self.assertTrue(Winch.objects.create(name='Winch 1').status)
 
     def test_add_dialogs_start_ticked_and_say_what_active_means(self):
-        for name, hint in (
-            ('deploymenttableadd', 'Only active deployment types can be chosen for new casts.'),
-            ('winchtableadd', 'Only active winches can be chosen for new casts'),
-        ):
-            with self.subTest(dialog=name):
-                if name == 'winchtableadd':  # Adding a winch is admin-only.
-                    self.client.force_login(User.objects.get_or_create(
-                        username='admin', defaults={'is_superuser': True, 'is_staff': True})[0])
-                html = self.client.get(reverse(name)).content.decode()
-                self.assertRegex(html, r'<input[^>]*name="status"[^>]*checked')
-                self.assertIn('Active', html)
-                self.assertIn(hint, html)
+        html = self.client.get(reverse('deploymenttableadd')).content.decode()
+        self.assertRegex(html, r'<input[^>]*name="status"[^>]*checked')
+        self.assertIn('Only active deployment types can be chosen for new casts.', html)
+        # A winch is retired by a state move (equipment_state), not a checkbox
+        self.client.force_login(User.objects.get_or_create(
+            username='admin', defaults={'is_superuser': True, 'is_staff': True})[0])
+        self.assertNotIn('name="status"', self.client.get(reverse('winchtableadd')).content.decode())
 
     def test_cast_start_offers_only_active_records(self):
         active = DeploymentType.objects.create(name='CTD')
@@ -273,7 +268,7 @@ class ActiveStatusTests(TestCase):
         DeploymentType.objects.create(name='Coring', status=False)
         Winch.objects.create(name='Winch 1')
         self.assertContains(self.client.get(reverse('deploymentlist')), 'Inactive')
-        self.assertContains(self.client.get(reverse('winchlist')), '<td>Active</td>', html=False)
+        self.assertContains(self.client.get(reverse('winchlist')), 'badge-success">In use</span>', html=False)
 
     def test_migration_activates_blank_statuses(self):
         from importlib import import_module
@@ -346,7 +341,7 @@ class WinchPageTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse('winchlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Name', 'Tension member', 'Status', 'Manufacturer', 'Logging', 'Actions'])
+        self.assertEqual(headers, ['Name', 'Tension member', 'State', 'Manufacturer', 'Logging', 'Actions'])
         self.assertContains(response, '<td>Winch 1</td>', html=False)  # The name is not a link.
         self.assertContains(response, '[MANUFACTURER]')
         self.assertContains(response, '<span class="text-success">Listening</span>', html=False)
@@ -765,7 +760,7 @@ class WireMoveTests(TestCase):
         self.assertEqual(form.initial['date'], date.today())
         self.assertNotIn('enteredby', form.fields)  # Whoever saves the move.
         self.client.post(reverse('wirelocationadd') + '?action=store', {'date': date.today().isoformat(), 'wireid': self.new.pk, 'operator': op(),
-                                                      'location': Location.objects.create(location='Ship').pk})
+                                                      'state': 'not_in_use'})
         self.assertEqual(WireLocation.objects.latest('id').enteredby, self.user)
 
     def test_a_same_day_swap_puts_the_new_wire_on_the_winch(self):
@@ -776,14 +771,13 @@ class WireMoveTests(TestCase):
 
     def test_it_returns_to_the_wire_moves(self):
         response = self.client.post(reverse('wirelocationadd') + '?action=store', {
-            'date': date.today().isoformat(), 'wireid': self.new.pk, 'operator': op(),
-            'location': Location.objects.create(location='Ship').pk})
+            'date': date.today().isoformat(), 'wireid': self.new.pk, 'operator': op(), 'state': 'not_in_use'})
         self.assertRedirects(response, reverse('wirelocationlist'))
 
-    def test_location_is_required(self):
-        response = self.client.post(reverse('wirelocationadd'), {
-            'date': date.today().isoformat(), 'wireid': self.new.pk})
-        self.assertTrue(response.context['form'].has_error('location'))
+    def test_a_storage_drum_needs_its_state(self):
+        response = self.client.post(reverse('wirelocationadd') + '?action=store', {
+            'date': date.today().isoformat(), 'wireid': self.new.pk, 'operator': op()})
+        self.assertTrue(response.context['form'].has_error('state'))
 
 class WireListTests(TestCase):
     def test_tension_member_table_columns(self):
@@ -794,7 +788,7 @@ class WireListTests(TestCase):
         WireLocation.objects.create(date=date.today(), wireid=wire, winch=winch)
         response = self.client.get(reverse('wirelist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['ID', 'Type', 'Length', 'Location', 'Winch', 'Lubrication due', 'Actions'])
+        self.assertEqual(headers, ['ID', 'Type', 'Length', 'On', 'State', 'Lubrication due', 'Actions'])
         self.assertContains(response, '<td>NSF-123</td>', html=False)  # The ID is not a link.
         page = reverse('wiredetail', args=[wire.pk])
         self.assertContains(response, f'<a href="{page}" class="btn btn-primary btn-sm"', html=False)
@@ -848,7 +842,7 @@ class WireDetailTests(TestCase):
         self.assertContains(self.client.get(self.url), f'data-form-url="{move_url}"')
         self.assertEqual(self.client.get(move_url).context['form'].initial['wireid'], self.wire.pk)
         response = self.client.post(move_url + '&action=store', {
-            'date': date.today().isoformat(), 'operator': op(), 'location': Location.objects.create(location='Shore').pk})
+            'date': date.today().isoformat(), 'operator': op(), 'state': 'shore_side'})
         self.assertRedirects(response, self.url)
         self.assertIsNone(self.wire.active_winch)  # Moved off the winch.
 
@@ -1556,24 +1550,23 @@ class StorageDrumTests(TestCase):
     """A tension member on no winch has been spooled onto a storage drum."""
 
     def setUp(self):
-        from .models import Location, Wire, WireLocation
+        from .models import Wire, WireLocation
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.winch = Winch.objects.create(name='CTD Winch')
-        self.ship = Location.objects.create(location='Ship')
         self.wire = Wire.objects.create(nsfid='0043')
-        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch, location=self.ship)
+        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch)
 
     def test_spooling_off_frees_the_winch_and_shows_a_storage_drum(self):
         self.assertEqual(self.winch.active_wire, self.wire)
         response = self.client.post(reverse('wirelocationadd') + '?action=store', {
-            'date': '2026-12-05', 'wireid': self.wire.pk, 'operator': op(), 'location': self.ship.pk, 'notes': ''})
+            'date': '2026-12-05', 'wireid': self.wire.pk, 'operator': op(), 'state': 'not_in_use', 'notes': ''})
         self.assertRedirects(response, reverse('wirelocationlist'))
         self.assertIsNone(self.wire.active_winch)
         self.assertIsNone(self.winch.active_wire)
-        self.assertContains(self.client.get(reverse('wiredetail', args=[self.wire.pk])), 'None (on a storage drum)')
+        self.assertContains(self.client.get(reverse('wiredetail', args=[self.wire.pk])), 'A storage drum')
         storage = '<span class="text-muted">Storage drum</span>'
         self.assertContains(self.client.get(reverse('wirelist')), storage, html=False)
-        self.assertContains(self.client.get(reverse('wirelocationlist')), '<td>Storage drum, Ship</td>', html=False)
+        self.assertContains(self.client.get(reverse('wirelocationlist')), '<td>Storage drum, aboard, not in use</td>', html=False)
 
     def test_storage_is_its_own_action(self):
         # Putting it on a winch needs a winch: no blank that means storage
@@ -1583,7 +1576,9 @@ class StorageDrumTests(TestCase):
         # Moving it to storage has no winch to choose
         form = self.client.get(reverse('wirelocationadd') + '?action=store').context['form']
         self.assertNotIn('winch', form.fields)
-        self.assertEqual(form.fields['location'].label, 'Storage drum location')
+        self.assertEqual(form.fields['state'].label, 'Storage drum')
+        self.assertEqual([v for v, _ in form.fields['state'].choices if v],
+                         ['not_in_use', 'shore_side', 'out_for_service'])
 
     def test_a_wire_never_moved_is_not_called_on_a_drum(self):
         from .models import Wire
@@ -1613,17 +1608,15 @@ class AddTensionMemberFormTests(TestCase):
     """Add tension member: paired rows, one units choice for both tags."""
 
     def setUp(self):
-        from .models import Location
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
-        self.ship = Location.objects.create(location='Ship')
 
     def complete(self, **fields):
         from .models import FactorOfSafety, WireRopeData
         data = {'nsfid': 'NEW-1', 'manufacturerid': 'R-1', 'dateacquired': '2026-12-01',
-                'wirerope': WireRopeData.objects.create(name='322 EM').pk, 'location': self.ship.pk,
-                'winch': 'storage', 'initial_testedbreakingload': '12000',
+                'wirerope': WireRopeData.objects.create(name='322 EM').pk,
+                'winch': 'storage:not_in_use', 'initial_testedbreakingload': '12000',
                 'factorofsafety': FactorOfSafety.objects.filter(factorofsafety__gte=1.5).first().factorofsafety,
-                'status': 'on', 'dryendtag': '10', 'wetendtag': '8000', 'tag_units': 'm',
+                'dryendtag': '10', 'wetendtag': '8000', 'tag_units': 'm',
                 'lubrication_interval_months': '12', 'notes': ''}
         data.update(fields)
         return data
@@ -1632,7 +1625,7 @@ class AddTensionMemberFormTests(TestCase):
         from .models import Wire
         form = self.client.get(reverse('wireadd')).context['form']
         optional = sorted(name for name, field in form.fields.items() if not field.required)
-        self.assertEqual(optional, ['notes', 'status'])  # status: a checkbox.
+        self.assertEqual(optional, ['notes'])  # retiring it is a move, not a checkbox
         html = self.client.get(reverse('wireadd')).content.decode()
         self.assertRegex(html, r'<select name="winch"[^>]*required')
         for name in ('nsfid', 'manufacturerid', 'wirerope', 'winch', 'initial_testedbreakingload'):
@@ -1646,7 +1639,7 @@ class AddTensionMemberFormTests(TestCase):
         from .models import Wire
         winch = Winch.objects.create(name='CTD Winch')
         self.client.post(reverse('wireadd'), self.complete(nsfid='ON-DRUM'))
-        self.client.post(reverse('wireadd'), self.complete(nsfid='ON-WINCH', winch=str(winch.pk)))
+        self.client.post(reverse('wireadd'), self.complete(nsfid='ON-WINCH', winch=f'winch:{winch.pk}'))
         self.assertIsNone(Wire.objects.get(nsfid='ON-DRUM').active_winch)
         self.assertEqual(Wire.objects.get(nsfid='ON-WINCH').active_winch, winch)
 
@@ -1676,6 +1669,7 @@ class RetiredTensionMemberTests(TestCase):
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.active = Wire.objects.create(nsfid='0043')
         self.retired = Wire.objects.create(nsfid='0012', status=False)
+        WireLocation.objects.create(wireid=self.retired, state='retired')  # retired by a move
 
     def test_new_tension_members_are_active(self):
         from .models import Wire
@@ -1703,11 +1697,12 @@ class RetiredTensionMemberTests(TestCase):
         self.assertNotContains(response, '<td>0012', html=False)
         self.assertContains(response, 'Show retired (1)')
         response = self.client.get(reverse('wirelist') + '?retired=1')
-        self.assertContains(response, '0012 <span class="badge badge-secondary">Retired</span>', html=False)
+        self.assertContains(response, '<td>0012</td>', html=False)
+        self.assertContains(response, '<span class="badge badge-dark">Retired</span>', html=False)
 
     def test_page_says_retired_and_no_ownership(self):
         response = self.client.get(reverse('wiredetail', args=[self.retired.pk]))
-        self.assertContains(response, '<span class="badge badge-secondary">Retired</span>', html=False)
+        self.assertContains(response, '<span class="badge badge-dark">Retired</span>', html=False)
         self.assertNotContains(response, 'Ownership')
         self.assertNotIn('ownershipstatus', self.client.get(reverse('wireadd')).context['form'].fields)
 
@@ -1717,28 +1712,27 @@ class TensionMemberEditMatchesAddTests(TestCase):
     elsewhere shows read-only in the same place."""
 
     def setUp(self):
-        from .models import Breaktest, FactorOfSafety, Location, Wire, WireLocation, WireRopeData
+        from .models import Breaktest, FactorOfSafety, Wire, WireLocation, WireRopeData
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.fos = FactorOfSafety.objects.filter(factorofsafety__gte=1.5).first()
         self.type = WireRopeData.objects.create(name='322 EM')
         self.wire = Wire.objects.create(nsfid='0043', manufacturerid='R-1', wirerope=self.type,
                                         dateacquired=date(2026, 1, 1), dryendtag=10, factorofsafety=self.fos)
-        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire,
-                                    location=Location.objects.create(location='Ship'))
+        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, state='not_in_use')
         Breaktest.objects.create(wire=self.wire, date=date(2026, 6, 1), testedbreakingload=12000)
         self.url = reverse('wireedit', args=[self.wire.pk])
 
     def test_same_fields_and_rules_as_add(self):
         add = self.client.get(reverse('wireadd')).context['form']
         edit = self.client.get(self.url).context['form']
-        recorded_elsewhere = {'location', 'winch', 'wetendtag', 'initial_testedbreakingload'}
+        recorded_elsewhere = {'winch', 'wetendtag', 'initial_testedbreakingload'}
         self.assertEqual(set(edit.fields), set(add.fields) - recorded_elsewhere)
         for name, field in edit.fields.items():
             self.assertEqual(field.required, add.fields[name].required, name)
 
     def test_read_only_values_in_place(self):
         response = self.client.get(self.url)
-        self.assertContains(response, 'None (on a storage drum)')
+        self.assertContains(response, 'value="Storage drum, aboard, not in use" disabled', html=False)
         self.assertContains(response, 'value="12000 lbf" disabled', html=False)
         self.assertContains(response, f'href="{reverse("breaktestadd")}?wire={self.wire.pk}"')
         self.assertContains(response, 'Edit tension member')
@@ -1747,18 +1741,18 @@ class TensionMemberEditMatchesAddTests(TestCase):
         response = self.client.post(self.url, {
             'nsfid': '0043', 'manufacturerid': 'R-1', 'wirerope': self.type.pk, 'dateacquired': '2026-01-01',
             'dryendtag': '32.8', 'tag_units': 'ft', 'factorofsafety': self.fos.factorofsafety,
-            'lubrication_interval_months': '12', 'status': 'on', 'notes': ''})
+            'lubrication_interval_months': '12', 'notes': ''})
         self.assertRedirects(response, reverse('wiredetail', args=[self.wire.pk]))
         self.wire.refresh_from_db()
         self.assertEqual(self.wire.dryendtag, 10)
 
 
 class SetupSectionTests(TestCase):
-    """Wire types and locations are set up once, so they live under Setup."""
+    """Wire types are set up once, so they live under Setup."""
 
-    def test_wire_types_and_locations_are_under_setup(self):
+    def test_wire_types_are_under_setup(self):
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
-        for name in ('wireropedatalist', 'locationlist'):
+        for name in ('wireropedatalist',):
             with self.subTest(name):
                 sections = self.client.get(reverse(name)).context['sections']
                 self.assertEqual([s['key'] for s in sections if s['active']], ['setup'])
@@ -1776,51 +1770,42 @@ class WireMoveFromTests(TestCase):
     before it; and where it is now, on the move form."""
 
     def setUp(self):
-        from .models import Location, Wire, WireLocation
+        from .models import Wire, WireLocation
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.winch = Winch.objects.create(name='CTD Winch')
-        self.ship = Location.objects.create(location='Ship')
         self.wire = Wire.objects.create(nsfid='0043')
-        self.first = WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch, location=self.ship)
-        self.second = WireLocation.objects.create(date=date(2026, 12, 5), wireid=self.wire, location=self.ship)
+        self.first = WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch)
+        self.second = WireLocation.objects.create(date=date(2026, 12, 5), wireid=self.wire, state='not_in_use')
 
     def test_from_column(self):
         from .models import WireLocation
         moves = {m.pk: m for m in WireLocation.with_previous(WireLocation.objects.all())}
         self.assertIsNone(moves[self.first.pk].previous)
-        self.assertEqual(moves[self.second.pk].previous.place, 'CTD Winch, Ship')
+        self.assertEqual(moves[self.second.pk].previous.place, 'CTD Winch')
         for url in (reverse('wirelocationlist'), reverse('wiredetail', args=[self.wire.pk])):
             with self.subTest(url):
                 response = self.client.get(url)
-                self.assertContains(response, '<td>CTD Winch, Ship</td>', html=False)
+                self.assertContains(response, '<td>CTD Winch</td>', html=False)
                 self.assertContains(response, 'First move')
 
     def test_add_form_shows_current_place(self):
         response = self.client.get(reverse('wirelocationadd') + f'?wire={self.wire.pk}')
-        self.assertContains(response, 'value="Storage drum, Ship" disabled id="current-place"', html=False)
+        self.assertContains(response, 'value="Storage drum, aboard, not in use" disabled id="current-place"', html=False)
         self.assertTrue(response.context['form'].fields['wireid'].disabled)  # from its page: locked
         response = self.client.get(reverse('wirelocationadd'))
-        self.assertRegex(response.content.decode(), rf'<option value="{self.wire.pk}"[^>]*data-place="Storage drum, Ship"')
+        self.assertRegex(response.content.decode(), rf'<option value="{self.wire.pk}"[^>]*data-place="Storage drum, aboard, not in use"')
         self.assertContains(response, 'Choose a tension member')
 
     def test_edit_form_shows_moved_from(self):
         response = self.client.get(reverse('wirelocationedit', args=[self.second.pk]))
-        self.assertContains(response, 'value="CTD Winch, Ship" disabled', html=False)
+        self.assertContains(response, 'value="CTD Winch" disabled', html=False)
         response = self.client.get(reverse('wirelocationedit', args=[self.first.pk]))
         self.assertContains(response, 'Nowhere (its first move)')
 
     def test_from_and_to_cover_winch_and_location(self):
-        from .models import Location
-        shore = Location.objects.create(location='Shore')
-        self.client.post(reverse('wirelocationadd') + '?action=store', {'date': '2026-12-06', 'wireid': self.wire.pk, 'operator': op(), 'location': shore.pk})
+        self.client.post(reverse('wirelocationadd') + '?action=store', {'date': '2026-12-06', 'wireid': self.wire.pk, 'operator': op(), 'state': 'shore_side'})
         html = self.client.get(reverse('wirelocationlist')).content.decode()
-        self.assertIn('<td>Storage drum, Ship</td>\n        <td>Storage drum, Shore</td>', html)
-
-    def test_location_starts_at_the_current_one(self):
-        form = self.client.get(reverse('wirelocationadd') + f'?wire={self.wire.pk}').context['form']
-        self.assertEqual(form.initial['location'], self.ship.pk)
-        html = self.client.get(reverse('wirelocationadd')).content.decode()
-        self.assertRegex(html, rf'<option value="{self.wire.pk}"[^>]*data-location="{self.ship.pk}"')
+        self.assertIn('<td>Storage drum, aboard, not in use</td>\n        <td>Storage drum, shore-side</td>', html)
 
 
 class SharedFormRulesTests(TestCase):
@@ -1875,10 +1860,9 @@ class SharedFormRulesTests(TestCase):
         self.assertContains(response, 'The end must be on or after the start.')
 
     def test_setup_lists_use_the_generic_page(self):
-        from .models import Cruise, Location, WireRopeData
-        pages = [reverse('cruiseadd'), reverse('locationadd'), reverse('wireropedataadd'),
+        from .models import Cruise, WireRopeData
+        pages = [reverse('cruiseadd'), reverse('wireropedataadd'),
                  reverse('cruiseedit', args=[Cruise.objects.create(number='EN1').pk]),
-                 reverse('locationedit', args=[Location.objects.create(location='Ship').pk]),
                  reverse('wireropedataedit', args=[WireRopeData.objects.create(name='322 EM').pk])]
         for url in pages:
             with self.subTest(url):
@@ -1905,40 +1889,37 @@ class ReadOnlyFieldTests(TestCase):
 
 
 class WireMoveMustChangeSomethingTests(TestCase):
-    """A new move is refused unless it changes the winch or the location."""
+    """A new move is refused unless it changes the winch, or the storage drum's state."""
 
     def setUp(self):
-        from .models import Location, Wire, WireLocation
+        from .models import Wire, WireLocation
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.winch = Winch.objects.create(name='CTD Winch')
-        self.ship = Location.objects.create(location='Ship')
-        self.shore = Location.objects.create(location='Shore')
         self.wire = Wire.objects.create(nsfid='0043')
-        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch, location=self.ship)
+        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch)
 
-    def move(self, when='2026-12-05', winch=None, location=None):
+    def move(self, when='2026-12-05', winch=None, state='not_in_use'):
         url = reverse('wirelocationadd') + ('' if winch else '?action=store')
-        return self.client.post(url, {
-            'date': when, 'wireid': self.wire.pk, 'operator': op(), 'winch': winch.pk if winch else '',
-            'location': (location or self.ship).pk, 'notes': ''})
+        return self.client.post(url, {'date': when, 'wireid': self.wire.pk, 'operator': op(),
+                                      'winch': winch.pk if winch else '', 'state': state, 'notes': ''})
 
-    def test_same_winch_and_location_is_refused(self):
+    def test_same_winch_is_refused(self):
         from .models import WireLocation
-        response = self.move(winch=self.winch, location=self.ship)
-        self.assertContains(response, '0043 is already at CTD Winch, Ship on that date. Change the winch or the location.')
+        self.assertContains(self.move(winch=self.winch), '0043 is already at CTD Winch on that date.')
         self.assertEqual(WireLocation.objects.count(), 1)
 
-    def test_a_new_winch_or_location_is_accepted(self):
+    def test_a_new_winch_or_drum_state_is_accepted(self):
         from .models import WireLocation
-        self.assertEqual(self.move(winch=None, location=self.ship).status_code, 302)           # Off the winch.
-        self.assertEqual(self.move(when='2026-12-06', location=self.shore).status_code, 302)  # Ashore.
+        self.assertEqual(self.move().status_code, 302)                                         # Off the winch.
+        self.assertContains(self.move(when='2026-12-06'), 'already at Storage drum, aboard, not in use')
+        self.assertEqual(self.move(when='2026-12-06', state='shore_side').status_code, 302)  # Ashore.
         self.assertEqual(WireLocation.objects.count(), 3)
 
     def test_first_move_is_always_accepted(self):
         from .models import Wire
         other = Wire.objects.create(nsfid='0044')
         response = self.client.post(reverse('wirelocationadd') + '?action=store', {
-            'date': '2026-12-05', 'wireid': other.pk, 'operator': op(), 'location': self.ship.pk, 'notes': ''})
+            'date': '2026-12-05', 'wireid': other.pk, 'operator': op(), 'state': 'not_in_use', 'notes': ''})
         self.assertEqual(response.status_code, 302)
 
 
@@ -1946,45 +1927,41 @@ class WireMoveHistoryTests(TestCase):
     """Tension member histories are added to at the end (equipment_history)."""
 
     def setUp(self):
-        from .models import Location, Wire, WireLocation
+        from .models import Wire, WireLocation
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.ctd = Winch.objects.create(name='CTD Winch')
         self.trawl = Winch.objects.create(name='Trawl Winch')
-        self.ship = Location.objects.create(location='Ship')
-        self.shore = Location.objects.create(location='Shore')
         self.wire = Wire.objects.create(nsfid='0043')
         self.spare = Wire.objects.create(nsfid='0099')
-        self.on = WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.ctd, location=self.ship)
-        self.off = WireLocation.objects.create(date=date(2026, 12, 10), wireid=self.wire, location=self.shore)
+        self.on = WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.ctd)
+        self.off = WireLocation.objects.create(date=date(2026, 12, 10), wireid=self.wire, state='shore_side')
 
     def test_a_move_before_the_latest_is_refused(self):
         from .models import WireLocation
         response = self.client.post(reverse('wirelocationadd') + '?action=store', {
-            'date': '2026-12-05', 'wireid': self.wire.pk, 'operator': op(), 'location': self.ship.pk})
+            'date': '2026-12-05', 'wireid': self.wire.pk, 'operator': op(), 'state': 'not_in_use'})
         self.assertContains(response, '0043 has a move recorded on 2026-12-10, after this date. '
                                       'Record this move on or after 2026-12-10')
         # Another tension member onto the CTD winch before 0043 came off: refused for the winch
         response = self.client.post(reverse('wirelocationadd'), {
-            'date': '2026-12-09', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk,
-            'location': self.ship.pk})
+            'date': '2026-12-09', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk})
         self.assertContains(response, 'has a move recorded on 2026-12-10, after this date.')
         self.assertEqual(WireLocation.objects.count(), 2)
         # The same day as the latest is fine
         response = self.client.post(reverse('wirelocationadd'), {
-            'date': '2026-12-10', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk,
-            'location': self.ship.pk})
+            'date': '2026-12-10', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk})
         self.assertEqual(response.status_code, 302)
 
     def test_edits_change_only_the_date_operator_and_notes(self):
         url = reverse('wirelocationedit', args=[self.off.pk])
         form = self.client.get(url).context['form']
         self.assertEqual({n for n, f in form.fields.items() if not f.disabled}, {'date', 'operator', 'notes'})
-        # A posted winch or location is ignored
+        # A posted winch or state is ignored
         self.client.post(url, {'date': '2026-12-08', 'operator': op(), 'notes': 'Late entry',
-                               'winch': self.trawl.pk, 'location': self.ship.pk, 'wireid': self.spare.pk})
+                               'winch': self.trawl.pk, 'state': 'not_in_use', 'wireid': self.spare.pk})
         self.off.refresh_from_db()
-        self.assertEqual((self.off.date, self.off.winch, self.off.location, self.off.wireid, self.off.notes),
-                         (date(2026, 12, 8), None, self.shore, self.wire, 'Late entry'))
+        self.assertEqual((self.off.date, self.off.winch, self.off.state, self.off.wireid, self.off.notes),
+                         (date(2026, 12, 8), None, 'shore_side', self.wire, 'Late entry'))
         # But not to before the move before it
         response = self.client.post(url, {'date': '2026-11-30', 'operator': op(), 'notes': ''})
         self.assertContains(response, "A move before this one is dated 2026-12-01: this one can&#x27;t be earlier.")
@@ -2003,13 +1980,12 @@ class WireMoveHistoryTests(TestCase):
 
     def test_taking_another_off_lists_both_moves_to_confirm(self):
         from .models import WireLocation
-        data = {'date': '2026-12-11', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.trawl.pk,
-                'location': self.ship.pk}
-        WireLocation.objects.create(date=date(2026, 12, 11), wireid=self.wire, winch=self.trawl, location=self.ship)
+        data = {'date': '2026-12-11', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.trawl.pk}
+        WireLocation.objects.create(date=date(2026, 12, 11), wireid=self.wire, winch=self.trawl)
         response = self.client.post(reverse('wirelocationadd'), data)
         self.assertContains(response, 'Saving will record 2 moves:')
-        self.assertContains(response, 'Take 0043 off Trawl Winch, onto a storage drum at Ship.')
-        self.assertContains(response, 'Put 0099 on Trawl Winch, at Ship.')
+        self.assertContains(response, 'Take 0043 off Trawl Winch, onto a storage drum, aboard, not in use.')
+        self.assertContains(response, 'Put 0099 on Trawl Winch.')
         token = response.context['form'].confirm_token
         self.assertEqual(WireLocation.objects.count(), 3)
         # A token for other moves doesn't count
@@ -2019,6 +1995,115 @@ class WireMoveHistoryTests(TestCase):
         self.assertEqual(self.trawl.active_wire, self.spare)
         self.assertIsNone(self.wire.active_winch)
 
+
+class EquipmentStateTests(TestCase):
+    """In use, not in use, shore-side, out for service, retired (equipment_state). Held
+    equipment takes its holder's state."""
+
+    def setUp(self):
+        from .models import LoadCell, LoadCellMove, Wire, WireLocation
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.op = op('Webb')
+        self.winch = Winch.objects.create(name='Portable Winch')
+        self.wire = Wire.objects.create(nsfid='0043')
+        self.sheave = Sheave.objects.create(name='Block', tread_diameter=24)
+        self.cell = LoadCell.objects.create(name='Pin')
+        WireLocation.objects.create(date=date(2026, 12, 1), wireid=self.wire, winch=self.winch)
+        SheaveMove.objects.create(date=date(2026, 12, 1), sheave=self.sheave, winch=self.winch, position=1)
+        LoadCellMove.objects.create(date=date(2026, 12, 1), load_cell=self.cell, sheave=self.sheave)
+
+    def state(self, day='2026-12-05', **data):
+        return self.client.post(f"{reverse('winchmove_add')}?winch={self.winch.pk}", {'date': day, **data})
+
+    def test_a_winch_going_ashore_takes_what_it_holds(self):
+        self.assertEqual(self.winch.state.code, 'in_use')  # no moves: in use
+        self.assertEqual(self.state(state='shore_side').status_code, 302)
+        for item in (self.winch, self.wire, self.sheave, self.cell):
+            with self.subTest(str(item)):
+                self.assertEqual(item.state.label, 'Shore-side')
+        self.assertEqual(self.wire.state.holder, self.winch)
+        self.assertEqual(self.cell.state.holder, self.sheave)
+        self.assertEqual(self.wire.state_on(date(2026, 12, 4)).code, 'in_use')
+        # Its current state isn't offered again
+        self.assertTrue(self.state(day='2026-12-06', state='shore_side').context['form'].has_error('state'))
+        page = self.client.get(reverse('winchdetail', args=[self.winch.pk])).content.decode()
+        self.assertIn('State history', page)
+        self.assertIn('badge-info">Shore-side', page)
+
+    def test_out_for_service_records_who_sent_it_and_when_it_is_due(self):
+        response = self.state(state='out_for_service')
+        self.assertTrue(response.context['form'].has_error('sent_by'))
+        response = self.state(state='out_for_service', sent_by=self.op, expected_return='2026-12-04')
+        self.assertContains(response, 'expected back before the date it went')
+        self.state(state='out_for_service', sent_by=self.op, expected_return='2026-12-07')
+        state = self.winch.state
+        self.assertEqual(state.details, 'sent by Webb, expected back 2026-12-07')
+        self.assertTrue(state.overdue)  # past 2026-12-07
+        page = self.client.get(reverse('record_checks')).content.decode()
+        self.assertIn('out for service past the date expected back', page)
+        self.assertIn('Portable Winch</a>: sent by Webb, expected back 2026-12-07', page)
+        # Its expected return can still be changed; its state can't
+        move = self.winch.state_moves.get()
+        edit = self.client.get(reverse('winchmove_edit', args=[move.pk])).context['form']
+        self.assertEqual({n for n, f in edit.fields.items() if not f.disabled},
+                         {'date', 'notes', 'sent_by', 'expected_return'})
+
+    def test_other_states_keep_no_service_details(self):
+        self.state(state='not_in_use', sent_by=self.op, expected_return='2026-12-07')
+        move = self.winch.state_moves.get()
+        self.assertEqual((move.sent_by, move.expected_return), ('', None))
+
+    def test_retiring_a_winch_needs_it_empty_and_then_nothing_moves_it(self):
+        from .models import LoadCellMove, WireLocation
+        response = self.state(state='retired')
+        self.assertContains(response, 'Portable Winch has tension member 0043, sheave Block on it on that date. '
+                                      'Take them off first.')
+        WireLocation.objects.create(date=date(2026, 12, 2), wireid=self.wire, state='retired')
+        SheaveMove.objects.create(date=date(2026, 12, 2), sheave=self.sheave, state='not_in_use')
+        self.assertEqual(self.state(state='retired').status_code, 302)
+        self.winch.refresh_from_db()
+        self.assertFalse(self.winch.status)  # not offered in the forms
+        self.assertContains(self.state(day='2026-12-06', state='in_use'), 'Portable Winch is retired on that date.')
+        self.assertNotIn(self.winch, self.client.get(reverse('wirelocationadd')).context['form'].fields['winch'].queryset)
+        # Undoing its retirement brings it back
+        self.client.post(reverse('winchmove_delete', args=[self.winch.state_moves.get().pk]))
+        self.winch.refresh_from_db()
+        self.assertTrue(self.winch.status)
+
+    def test_retiring_a_tension_member_takes_it_off_its_winch(self):
+        response = self.client.post(f"{reverse('wirelocationadd')}?wire={self.wire.pk}&action=retire",
+                                    {'date': '2026-12-05', 'operator': self.op})
+        self.assertRedirects(response, reverse('wiredetail', args=[self.wire.pk]))
+        self.wire.refresh_from_db()
+        self.assertEqual((self.wire.state.code, self.wire.status, self.winch.active_wire), ('retired', False, None))
+        self.assertEqual(self.wire.active_wire_location.place, 'Retired')
+        page = self.client.get(reverse('wiredetail', args=[self.wire.pk])).content.decode()
+        self.assertIn('undo its retirement', page)
+        response = self.client.post(f"{reverse('wirelocationadd')}?winch={self.winch.pk}",
+                                    {'date': '2026-12-06', 'wireid': self.wire.pk, 'operator': self.op})
+        self.assertTrue(response.context['form'].has_error('wireid'))  # not offered: retired
+
+    def test_a_sheave_or_load_cell_off_its_holder_has_its_own_state(self):
+        url = f"{reverse('loadcellmove_add')}?load_cell={self.cell.pk}&remove=1"
+        response = self.client.post(url, {'date': '2026-12-05', 'state': 'out_for_service', 'sent_by': self.op,
+                                          'expected_return': '2027-01-15'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.cell.state.details, 'sent by Webb, expected back 2027-01-15')
+        self.assertFalse(self.cell.state.overdue)
+        self.assertEqual(self.cell.place, 'Out for service')
+        retire = f"{reverse('sheavemove_add')}?sheave={self.sheave.pk}&retire=1"
+        self.assertEqual(self.client.post(retire, {'date': '2026-12-05'}).status_code, 302)
+        self.sheave.refresh_from_db()
+        self.assertEqual((self.sheave.place, self.sheave.status), ('Retired', False))
+        self.assertEqual(self.winch.sheave_train(), [])
+
+    def test_casts_on_a_winch_not_in_use_are_flagged(self):
+        self.state(state='shore_side')
+        Cast.objects.create(winch=self.winch, startdate=datetime(2026, 12, 6, 10))
+        Cast.objects.create(winch=self.winch, startdate=datetime(2026, 12, 4, 10))  # in use then
+        page = self.client.get(reverse('record_checks')).content.decode()
+        self.assertIn("1 cast</strong> on a winch that wasn't in use", page)
+        self.assertIn('Portable Winch, 2026-12-06 10:00</a> <span class="text-muted">(shore-side)', page)
 
 class CutbackTagRuleTests(CutbackSetup, TestCase):
     """The cut end's new tag must shorten the wire, and a termination type
@@ -2465,7 +2550,8 @@ class TensionMemberPageLayoutTests(TestCase):
         html = self.client.get(reverse('wiredetail', args=[wire.pk])).content.decode()
         moves = html[html.index('>Moves</h2>'):html.index('Cutbacks and reterminations</h2>')]
         self.assertIn('data-title="Put 0043 on a winch"', moves)
-        self.assertIn('data-title="Move 0043 to storage"', moves)
+        self.assertIn('data-title="Move 0043 to a storage drum"', moves)
+        self.assertIn('data-title="Retire 0043"', moves)
         self.assertIn('Put on a winch', moves)
         self.assertNotIn('data-title="Record move of 0043"', html[:html.index('>Moves</h2>')])
         cutbacks = html[html.index('Cutbacks and reterminations</h2>'):html.index('>Break tests</h2>')]
@@ -4042,11 +4128,10 @@ class TensionMemberInstalledTests(TestCase):
         self.ctd_cast = DeploymentType.objects.create(name='CTD')
         self.ctd = Winch.objects.create(name='CTD Winch')
         self.trawl = Winch.objects.create(name='Trawl Winch')  # no tension member
-        self.dock = Location.objects.create(location='Dock')
         self.wire = Wire.objects.create(nsfid='0043')
         self.spare = Wire.objects.create(nsfid='0099')
-        WireLocation.objects.create(wireid=self.wire, winch=self.ctd, location=self.dock, date=date(2026, 6, 1))
-        WireLocation.objects.create(wireid=self.spare, location=self.dock, date=date(2026, 6, 1))
+        WireLocation.objects.create(wireid=self.wire, winch=self.ctd, date=date(2026, 6, 1))
+        WireLocation.objects.create(wireid=self.spare, state='not_in_use', date=date(2026, 6, 1))
 
     def past_cast(self, winch, start='2026-12-01 10:00:00', end='2026-12-01 11:00:00', url='caststartend', **more):
         return self.client.post(reverse(url), {
@@ -4099,20 +4184,19 @@ class TensionMemberInstalledTests(TestCase):
         self.assertRedirects(response, reverse('castreport'), fetch_redirect_response=False)
 
     def test_moving_one_onto_an_occupied_winch_moves_the_other_off(self):
-        data = {'date': '2026-12-01', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk,
-                'location': self.dock.pk}
+        data = {'date': '2026-12-01', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk}
         response = self.client.post(reverse('wirelocationadd'), data)
-        self.assertContains(response, 'Take 0043 off CTD Winch, onto a storage drum at')
+        self.assertContains(response, 'Take 0043 off CTD Winch, onto a storage drum, aboard, not in use.')
         self.assertContains(response, 'CTD Winch: 0043')
         self.assertEqual(WireLocation.objects.count(), 2)
-        data = {**data, 'displaced_location': self.dock.pk}
+        data = {**data, 'displaced_state': 'shore_side'}
         token = self.client.post(reverse('wirelocationadd'), data).context['form'].confirm_token
         self.client.post(reverse('wirelocationadd'), {**data, 'confirm': token})
         self.assertEqual(self.ctd.wire_on(date(2026, 12, 1)), self.spare)
         self.assertEqual(self.ctd.active_wire, self.spare)
         self.assertIsNone(self.wire.active_winch)
         off = WireLocation.objects.get(wireid=self.wire, date=date(2026, 12, 1))
-        self.assertEqual((off.winch, off.location), (None, self.dock))
+        self.assertEqual((off.winch, off.state), (None, 'shore_side'))
         self.assertIn('Taken off CTD Winch when 0099 was put on it.', off.notes)
 
     def test_winch_wench_still_records_the_use_and_flags_it(self):
@@ -4131,7 +4215,7 @@ class TensionMemberInstalledTests(TestCase):
         Cast.objects.create(winch=self.ctd, wire=self.spare, startdate=datetime(2026, 12, 2, 10))
         Cast.objects.create(winch=self.ctd, wire=self.wire, startdate=datetime(2026, 12, 3, 10))  # fine
         # Two on the CTD winch from 2026-12-04: entered without moving 0043 off
-        WireLocation.objects.create(wireid=self.spare, winch=self.ctd, location=self.dock, date=date(2026, 12, 4))
+        WireLocation.objects.create(wireid=self.spare, winch=self.ctd, date=date(2026, 12, 4))
         page = self.client.get(reverse('record_checks')).content.decode()
         self.assertIn('No tension member: none was on Trawl Winch on 2026-12-01.', page)
         self.assertIn('Credited to 0099, but 0043 was on CTD Winch on 2026-12-02.', page)
@@ -4173,7 +4257,8 @@ class SheaveEquipmentTests(TestCase):
         SheaveMove.objects.create(sheave=self.block, winch=self.ctd, position=2, date=date(2026, 6, 1))
 
     def move(self, sheave, winch=None, position=None, day='2026-12-01', url=None):
-        data = {'date': day, 'sheave': sheave.pk, 'winch': winch.pk if winch else '', 'position': position or ''}
+        data = {'date': day, 'sheave': sheave.pk, 'winch': winch.pk if winch else '', 'position': position or '',
+                'state': 'not_in_use'}  # off a winch
         return self.client.post(url or reverse('sheavemove_add'), data)
 
     def test_list_and_page_show_where_each_sheave_is(self):
@@ -4224,7 +4309,7 @@ class SheaveEquipmentTests(TestCase):
         self.assertNotIn('winch', form.initial)
         response = self.move(self.block, url=url)
         self.assertRedirects(response, reverse('winchdetail', args=[self.ctd.pk]), fetch_redirect_response=False)
-        self.assertEqual(self.block.place, 'In storage')
+        self.assertEqual(self.block.place, 'Aboard, not in use')
         self.assertEqual([s.name for s in self.ctd.sheave_train()], ['Level wind'])
 
     def test_sheave_train_on_a_date(self):
@@ -4337,7 +4422,8 @@ class LoadCellTests(TestCase):
         self.assertEqual(self.pin.place, 'In CTD Winch')
         self.assertFalse(self.sheave_cell.moves.exists())
         # Swapping: take the pin out, then the sheave is free
-        self.client.post(f"{reverse('loadcellmove_add')}?load_cell={self.pin.pk}&remove=1", {'date': '2026-12-02'})
+        self.client.post(f"{reverse('loadcellmove_add')}?load_cell={self.pin.pk}&remove=1",
+                         {'date': '2026-12-02', 'state': 'not_in_use'})
         self.assertEqual(self.install(self.sheave_cell, sheave=self.block, day='2026-12-02').status_code, 302)
         self.assertEqual(self.ctd.load_cells_on(), [self.sheave_cell])
         self.assertNotIn(f'sheave:{self.block.pk}', offered(load_cell=LoadCell.objects.create(name='Spare').pk))
@@ -4348,7 +4434,7 @@ class LoadCellTests(TestCase):
         first = self.pin.moves.order_by('id').first()
         self.assertEqual(self.client.post(reverse('loadcellmove_delete', args=[first.pk])).status_code, 409)
         response = self.client.post(f"{reverse('loadcellmove_add')}?load_cell={self.sheave_cell.pk}&remove=1",
-                                    {'date': '2026-12-01'})
+                                    {'date': '2026-12-01', 'state': 'not_in_use'})
         self.assertContains(response, 'has a move recorded on 2026-12-02, after this date.')
 
     def test_an_instrumented_sheave_cant_go_onto_a_measured_winch(self):
@@ -4485,7 +4571,7 @@ class SheaveInsertTests(TestCase):
         self.client.post(self.url, {'date': '2026-12-13', 'sheave': self.new.pk, 'winch': other.pk, 'position': 3})
         self.assertEqual(self.new.current_move.winch, self.winch)  # the posted winch is ignored
         response = self.client.post(f"{reverse('sheavemove_add')}?sheave={self.fairlead.pk}&remove=1",
-                                    {'date': '2026-12-01'})
+                                    {'date': '2026-12-01', 'state': 'not_in_use'})
         self.assertContains(response, 'CTD Winch has a move recorded on 2026-12-13, after this date.')
         # Only the latest move of a sheave can be undone
         first = SheaveMove.objects.get(sheave=self.block)

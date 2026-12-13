@@ -15,11 +15,7 @@ been used, and its history (views.wiredetail).
 
 <div class="d-flex flex-wrap align-items-center mb-4" style="gap: 12px">
     <h1 class="mb-0">{{ wire.nsfid|default:"Unnamed tension member" }}</h1>
-    {% if wire.status %}
-    <span class="badge badge-success">Active</span>
-    {% else %}
-    <span class="badge badge-secondary">Retired</span>
-    {% endif %}
+    {% include "wwdb/includes/state_badge.html" %}
     {% if wire.wirerope %}<span class="text-muted">{{ wire.wirerope }}</span>{% endif %}
 </div>
 
@@ -70,10 +66,10 @@ been used, and its history (views.wiredetail).
         <div class="card h-100">
             <h2 class="card-header h5">Where it is</h2>
             <dl class="card-body row mb-0">
-                <dt class="col-6 font-weight-normal text-muted">Winch</dt>
-                <dd class="col-6">{% if location.winch %}<a href="{% url 'winchdetail' location.winch.pk %}">{{ location.winch }}</a>{% elif location %}None (on a storage drum){% else %}—{% endif %}</dd>
-                <dt class="col-6 font-weight-normal text-muted">Location</dt>
-                <dd class="col-6">{{ location.location|default:"—" }}</dd>
+                <dt class="col-6 font-weight-normal text-muted">On</dt>
+                <dd class="col-6">{% if location.winch %}<a href="{% url 'winchdetail' location.winch.pk %}">{{ location.winch }}</a>{% elif state.is_retired %}No drum (retired){% elif location %}A storage drum{% else %}—{% endif %}</dd>
+                <dt class="col-6 font-weight-normal text-muted">State</dt>
+                <dd class="col-6">{{ state.label }}{% if location.winch %} <span class="text-muted small d-block">the winch's state</span>{% endif %}{% if state.details %} <span class="text-muted small d-block">{{ state.details|capfirst }}</span>{% endif %}</dd>
                 <dt class="col-6 font-weight-normal text-muted">Since</dt>
                 <dd class="col-6 mb-0">{{ location.date|date:"Y-m-d"|default:"—" }}</dd>
             </dl>
@@ -200,14 +196,22 @@ been used, and its history (views.wiredetail).
     <div class="card-header d-flex align-items-center">
         <h2 class="h5 mb-0">Moves</h2>
         <span class="ml-auto d-flex" style="gap: 8px">
+            {% if state.is_retired %}
+            <span class="text-muted small">Retired: undo its retirement below to use it again.</span>
+            {% else %}
             <button type="button" class="btn btn-outline-primary btn-sm"
                     data-form-url="{{ move_url }}" data-title="Put {{ wire.nsfid|default:'tension member' }} on a winch">
                 <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Put on a winch
             </button>
             <button type="button" class="btn btn-outline-secondary btn-sm"
-                    data-form-url="{{ store_url }}" data-title="Move {{ wire.nsfid|default:'tension member' }} to storage">
-                <i class="bi bi-box-arrow-left" aria-hidden="true"></i> Move to storage
+                    data-form-url="{{ store_url }}" data-title="Move {{ wire.nsfid|default:'tension member' }} to a storage drum">
+                <i class="bi bi-box-arrow-left" aria-hidden="true"></i> Storage drum
             </button>
+            <button type="button" class="btn btn-outline-danger btn-sm"
+                    data-form-url="{{ retire_url }}" data-title="Retire {{ wire.nsfid|default:'tension member' }}">
+                <i class="bi bi-x-octagon" aria-hidden="true"></i> Retire
+            </button>
+            {% endif %}
         </span>
     </div>
     {% if moves %}

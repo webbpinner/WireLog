@@ -1,6 +1,7 @@
 from django import forms
 
-from wwdb import equipment_history, formats
+from wwdb import equipment_history, equipment_state, formats
+from wwdb.equipment_state import NOT_IN_USE, OUT_FOR_SERVICE, RETIRED, SHORE_SIDE
 from .models import *
 from bootstrap_datepicker_plus.widgets import DatePickerInput, DateTimePickerInput
 from django.forms.widgets import HiddenInput
@@ -591,11 +592,11 @@ class DeploymentTableForm(ModelForm):
         }
 
 class WinchTableForm(ModelForm):
-    status = active_checkbox('Only active winches can be chosen for new casts and wire assignments.')
+    """A winch's details. Its state, retired included, comes from its state moves."""
 
     class Meta:
         model = Winch
-        fields = ['name', 'status', 'manufacturer', 'model', 'serial_number',
+        fields = ['name', 'manufacturer', 'model', 'serial_number',
                   'tension_monitoring_system', 'tension_display_rate']
 
         widgets = {
@@ -640,19 +641,10 @@ class WireAddForm(ModelForm):
         to_field_name="factorofsafety"  # This tells Django which field to display in options
     )
 
-    location = forms.ModelChoiceField(
-        queryset=Location.objects.all().order_by('location'),
-        empty_label="Select initial location",
-        label="Initial location",
-        required=True,
-        widget=forms.Select(attrs={"class": "form-control"})
-    )
-
-    # A choice must be made: a winch, or none, which means a storage drum.
-    # (A plain winch dropdown can't be required and still mean "none".)
-    STORAGE_DRUM = 'storage'
+    # Where it starts: on a winch, or on a storage drum aboard or ashore (equipment_state).
+    # winch:<id>, or storage:<state>.
     winch = forms.ChoiceField(
-        label="Initial winch assignment",
+        label="Starts on",
         widget=forms.Select(attrs={"class": "form-control"})
     )
 
@@ -663,7 +655,6 @@ class WireAddForm(ModelForm):
             'manufacturerid',
             'wirerope',
             'dateacquired',
-            'status',
             'factorofsafety',
             'dryendtag',
             'lubrication_interval_months',
@@ -688,9 +679,6 @@ class WireAddForm(ModelForm):
             "notes": forms.Textarea(
                 attrs={"class": "form-control", "rows": 3, "placeholder": "Notes"}
             ),
-            "status": forms.CheckboxInput(
-                attrs={"class": "form-check-input"}
-            ),
         }
 
     def __init__(self, *args, **kwargs):
@@ -700,18 +688,21 @@ class WireAddForm(ModelForm):
         # The model's limits, 1 to 12: its positive-number field would say min 0.
         self.fields['lubrication_interval_months'].widget.attrs.update(min=1, max=LUBRICATION_INTERVAL_MONTHS)
         self.fields['winch'].choices = (
-            [('', 'Select a winch'), (self.STORAGE_DRUM, 'None (on a storage drum)')]
-            + [(winch.pk, str(winch)) for winch in Winch.objects.filter(status=True)])
+            [('', 'Choose a winch or storage drum'),
+             ('Winches', [(f'winch:{winch.pk}', str(winch)) for winch in Winch.objects.filter(status=True)]),
+             ('Storage drum', [(f'storage:{NOT_IN_USE}', 'Storage drum, aboard (not in use)'),
+                               (f'storage:{SHORE_SIDE}', 'Storage drum, shore-side')])])
         # Every field but the notes must be filled in.
         for name in ('nsfid', 'dateacquired', 'wirerope', 'manufacturerid',
                      'initial_testedbreakingload', 'factorofsafety'):
             self.fields[name].required = True
 
     def clean_winch(self):
-        value = self.cleaned_data['winch']
-        if value == self.STORAGE_DRUM:
-            return None
-        return Winch.objects.get(pk=value)
+        """(the winch, or None), and the state on a storage drum ('' on a winch)."""
+        kind, _, value = self.cleaned_data['winch'].partition(':')
+        if kind == 'storage':
+            return None, value
+        return Winch.objects.get(pk=value), ''
 
     def clean(self):
         cleaned_data = super().clean()
@@ -732,7 +723,7 @@ class WireEditForm(WireAddForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for name in ('location', 'winch', 'wetendtag', 'initial_testedbreakingload'):
+        for name in ('winch', 'wetendtag', 'initial_testedbreakingload'):
             del self.fields[name]
         # The choices are keyed by factor value (to_field_name), but a bound
         # instance supplies its FactorOfSafety id, which matches no choice, so
@@ -860,6 +851,63 @@ class EquipmentMoveMixin:
             self.data = self.data.copy()
             self.data[name] = getattr(value, 'pk', value)
 
+    STATE_FIELDS = ('state', 'sent_by', 'expected_return')
+
+    def setup_states(self, choices=equipment_state.UNHELD_CHOICES):
+        """The state fields (equipment_state), for self.action: 'store' (or a winch's 'state')
+        chooses one of `choices`; 'install' and 'retire' set it when saving (no fields);
+        'edit' shows it fixed, with who sent it out for service and when it's expected back
+        still editable. Who sent it and when it's due back show only for out for service
+        (static/js/show-when.js, field.show_when)."""
+        if self.action in ('install', 'retire'):
+            for name in self.STATE_FIELDS:
+                self.fields.pop(name, None)
+            return
+        state = self.fields['state']
+        if self.action == 'edit':
+            choices = equipment_state.STATE_CHOICES
+            if self.instance.state == OUT_FOR_SERVICE:
+                self.EDITABLE = (*self.EDITABLE, 'sent_by', 'expected_return')
+            else:
+                del self.fields['sent_by'], self.fields['expected_return']
+        state.choices = [('', 'Choose a state')] + list(choices)
+        state.required = True
+        state.widget = forms.Select(attrs={'class': 'form-control'}, choices=state.choices)
+        if 'sent_by' in self.fields:
+            sent_by = operator_field(self.instance.sent_by if self.instance.pk else None)
+            sent_by.label, sent_by.required = 'Sent by', False
+            sent_by.choices = [('', 'Who sent it')] + sent_by.choices[1:]
+            sent_by.help_text = 'Who sent it out for service.'
+            sent_by.required_when_shown = True  # checked by clean_states; marked on the page
+            self.fields['sent_by'] = sent_by
+            self.fields['expected_return'].widget = DatePickerInput(options={"format": "YYYY-MM-DD"})
+            self.fields['expected_return'].help_text = 'Optional: when it should be back.'
+            for name in ('sent_by', 'expected_return'):
+                self.fields[name].show_when = f'state={OUT_FOR_SERVICE}'
+
+    def clean_states(self, cleaned, when):
+        """Out for service needs who sent it, and it can't be due back before it went. In any
+        other state, neither is kept."""
+        if cleaned.get('state') == OUT_FOR_SERVICE:
+            if 'sent_by' in self.fields and not cleaned.get('sent_by'):
+                self.add_error('sent_by', 'Choose who sent it out for service.')
+            due = cleaned.get('expected_return')
+            if due and when and due < when:
+                self.add_error('expected_return', "It can't be expected back before the date it went.")
+        elif 'state' in cleaned:
+            for name, empty in (('sent_by', ''), ('expected_return', None)):
+                if name in self.fields:
+                    cleaned[name] = empty
+                else:
+                    setattr(self.instance, name, empty)
+
+    @staticmethod
+    def refuse_retired(equipment, before):
+        """Nothing moves retired equipment: undoing its retirement brings it back."""
+        if before is not None and before.state == RETIRED:
+            raise ValidationError(f'{equipment} is retired on that date. To use it again, undo its '
+                                  'retirement (its latest move).')
+
 
 def use_option_data(field, option_data, **attrs):
     """Give a choice field an OptionDataSelect with the same choices."""
@@ -870,31 +918,35 @@ def use_option_data(field, option_data, **attrs):
 
 class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
     """A tension member move (inventories/wirelocation_fields.html). Who entered it is set by
-    the view.
+    the view. A tension member is always on a drum (equipment_state): a winch's, or a storage
+    drum's; only retiring it takes it off.
 
-    action 'install': onto a winch (required), at a location. A winch holds one tension member
-    at a time: if it has another, that one comes off onto a storage drum (displaced_location,
-    its current location to start with), and both moves are confirmed before saving.
-    action 'store': off any winch, onto a storage drum at a location.
+    action 'install': onto a winch (required), whatever state the winch is in (it's then in
+    the winch's state). A winch holds one tension member at a time: if it has another, that
+    one comes off onto a storage drum (displaced_state: aboard to start with), and both moves
+    are confirmed before saving.
+    action 'store': off any winch, onto a storage drum: not in use, shore-side or out for
+    service (who sent it, and when it's expected back).
+    action 'retire': off any drum, for good.
     wire / winch: what the page it was opened from decides, locked.
-    Editing: the date (within its neighbours), operator and notes only."""
+    Editing: the date (within its neighbours), operator and notes only (and when it's out for
+    service, who sent it and when it's expected back)."""
     wire_field = 'wireid'
     EDITABLE = ('date', 'operator', 'notes')
 
-    displaced_location = forms.ModelChoiceField(
-        queryset=Location.objects.none(), required=False,
-        label="Where the winch's current tension member goes",
-        help_text='It comes off the winch onto a storage drum here.',
+    displaced_state = forms.ChoiceField(
+        required=False, label="Where the winch's current tension member goes",
+        choices=[(NOT_IN_USE, 'A storage drum, aboard (not in use)'), (SHORE_SIDE, 'A storage drum, shore-side')],
+        help_text='It comes off the winch onto a storage drum.',
         widget=forms.Select(attrs={'class': 'form-control'}))
 
     class Meta:
         model = WireLocation
-        fields = ['date', 'wireid', 'operator', 'winch', 'location', 'notes']
+        fields = ['date', 'wireid', 'operator', 'winch', 'state', 'sent_by', 'expected_return', 'notes']
         widgets = {
             'date': DatePickerInput(options={"format": "YYYY-MM-DD"}),
             'wireid': forms.Select(attrs={'class': 'form-control'}),
             'winch': forms.Select(attrs={'class': 'form-control'}),
-            'location': forms.Select(attrs={'class': 'form-control'}),
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'placeholder': 'Notes'}),
         }
 
@@ -902,20 +954,25 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
         super().__init__(*args, **kwargs)
         self.action = 'edit' if self.instance.pk else action
         self.displaced = None  # the tension member this move takes off its winch
-        self.fields['displaced_location'].queryset = self.fields['location'].queryset
-        self.fields['location'].required = True
-        if self.action == 'store':
+        self.setup_states()
+        if self.action in ('store', 'retire'):
             del self.fields['winch']
-            self.fields['location'].label = 'Storage drum location'
-            self.fields['location'].help_text = 'Where the storage drum is. Starts at its current location.'
+            if self.action == 'store':
+                self.fields['state'].label = 'Storage drum'
+                self.fields['state'].choices = [('', 'Choose where the drum is')] + [
+                    (NOT_IN_USE, 'Aboard, not in use'), (SHORE_SIDE, 'Shore-side'), (OUT_FOR_SERVICE, 'Out for service')]
+                self.fields['state'].widget.choices = self.fields['state'].choices
         else:
             self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
             self.fields['winch'].label_from_instance = winch_with_wire
             self.fields['winch'].required = self.action == 'install'
             self.fields['winch'].empty_label = 'Storage drum' if self.action == 'edit' else 'Choose a winch'
-            self.fields['location'].help_text = 'Where it is after this move. Starts at its current location.'
         if self.action == 'edit':
-            del self.fields['displaced_location']
+            del self.fields['displaced_state']
+            if 'winch' in self.fields and not self.instance.winch_id:
+                del self.fields['winch']
+            if not self.instance.winch_id and self.instance.state == RETIRED:
+                self.fields.pop('state', None)
             previous = WireLocation.with_previous([self.instance])[0].previous
             self.moved_from = previous.place if previous else 'Nowhere (its first move)'
             self.lock_existing()
@@ -924,36 +981,38 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
             self.lock('wireid', wire)
         if winch is not None and 'winch' in self.fields:
             self.lock('winch', winch)
-        # Where each tension member is now (the page shows it, and starts the location there)
+        # Where each tension member is now (the page shows it)
         places = {}
-        for move in WireLocation.objects.select_related('winch', 'location').order_by('date', 'id'):
+        for move in WireLocation.objects.select_related('winch').order_by('date', 'id'):
             places[move.wireid_id] = move
         self.places = places
         if not self.fields['wireid'].disabled:
-            use_option_data(self.fields['wireid'],
-                            {pk: {'place': move.place, 'location': move.location_id} for pk, move in places.items()},
+            use_option_data(self.fields['wireid'], {pk: {'place': move.place} for pk, move in places.items()},
                             **{'data-shows-place': 'current-place'})
         chosen = self.initial.get('wireid')
         latest = places.get(int(chosen)) if str(chosen or '').isdigit() else None
         self.current_place = latest.place if latest else None
-        if latest and latest.location_id:
-            self.initial.setdefault('location', latest.location_id)
 
     def clean(self):
         cleaned = super().clean()
         wire, when = cleaned.get('wireid'), cleaned.get('date')
-        winch, location = cleaned.get('winch'), cleaned.get('location')
-        if not wire or not when or 'location' not in cleaned:
+        winch = cleaned.get('winch')
+        if not wire or not when:
             return cleaned
         if self.action == 'edit':
+            self.clean_states(cleaned, when)
             self.check_history(when, None)
             return cleaned
-        # A move must change something: the winch (or storage drum) or the location
+        if self.action == 'store' and not cleaned.get('state'):
+            return cleaned
+        state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
+        self.instance.state = state
+        self.clean_states(cleaned, when)
         before = WireLocation.previous_for(wire, when)
-        if (before and before.winch_id == (winch.pk if winch else None)
-                and before.location_id == (location.pk if location else None)):
-            raise ValidationError(f'{wire} is already at {before.place} on that date. '
-                                  'Change the winch or the location.')
+        self.refuse_retired(wire, before)
+        # A move must change something: the winch, or the storage drum's state
+        if before and before.winch_id == (winch.pk if winch else None) and (winch or before.state == state):
+            raise ValidationError(f'{wire} is already at {before.place} on that date.')
         occupant = winch.wire_on(when) if winch else None
         if occupant == wire:
             occupant = None
@@ -967,16 +1026,13 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
         self.check_history(when, histories)
         if occupant is not None and not self.errors:
             self.displaced = occupant
-            if not cleaned.get('displaced_location'):
-                now = self.places.get(occupant.pk)
-                cleaned['displaced_location'] = now.location if now else None
-                self.set_choice('displaced_location', cleaned['displaced_location'])
-            if not cleaned.get('displaced_location'):
-                self.add_error('displaced_location', f'Choose where {occupant} goes.')
-                return cleaned
+            displaced = cleaned.get('displaced_state') or NOT_IN_USE
+            cleaned['displaced_state'] = displaced
+            self.set_choice('displaced_state', displaced)
             self.confirm_moves([
-                f'Take {occupant} off {winch}, onto a storage drum at {cleaned["displaced_location"]}.',
-                f'Put {wire} on {winch}, at {location}.',
+                f'Take {occupant} off {winch}, onto a storage drum, '
+                f'{equipment_state.unheld_place(displaced).lower()}.',
+                f'Put {wire} on {winch}.',
             ])
         return cleaned
 
@@ -987,17 +1043,9 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
             return None
         return WireLocation(
             date=move.date, wireid=self.displaced, winch=None,
-            location=self.cleaned_data['displaced_location'], operator=move.operator,
+            state=self.cleaned_data.get('displaced_state') or NOT_IN_USE, operator=move.operator,
             enteredby=move.enteredby,
             notes=f'Taken off {move.winch} when {move.wireid} was put on it.')
-
-
-class LocationForm(ModelForm):
-    """Setup › Locations (the generic add/edit page)."""
-    class Meta:
-        model = Location
-        fields = ['location']
-        widgets = {'location': forms.TextInput(attrs={'placeholder': 'e.g. Ship, Shore'})}
 
 
 class CruiseForm(ModelForm):
@@ -1117,11 +1165,10 @@ CalibrationVerificationFormSet = modelformset_factory(
 
 class SheaveForm(ModelForm):
     """Adds and edits a sheave (Equipment › Sheaves). Where it is is a sheave move."""
-    status = active_checkbox('Inactive sheaves are not offered for new moves.')
 
     class Meta:
         model = Sheave
-        fields = ['name', 'serial_number', 'manufacturer', 'tread_diameter', 'groove_width', 'status', 'notes']
+        fields = ['name', 'serial_number', 'manufacturer', 'tread_diameter', 'groove_width', 'notes']
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'e.g. A-frame block'}),
             'tread_diameter': forms.NumberInput(attrs={'step': '0.001', 'min': '0', 'placeholder': 'inches'}),
@@ -1141,14 +1188,16 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
 
     action 'install': onto a winch (required) at a position. If the position is taken, that
     sheave and those after it move down one, listed with it and confirmed before saving.
-    action 'store': off its winch, into storage.
+    action 'store': off its winch, not in use, shore-side or out for service (equipment_state).
+    action 'retire': off its winch, for good.
     sheave / winch: what the page it was opened from decides, locked. From a winch's page
     (winch, no sheave), only sheaves not on another winch are offered.
-    Editing: the date (within its neighbours) and notes only."""
+    Editing: the date (within its neighbours) and notes only (and when it's out for service,
+    who sent it and when it's expected back)."""
 
     class Meta:
         model = SheaveMove
-        fields = ['date', 'sheave', 'winch', 'position', 'notes']
+        fields = ['date', 'sheave', 'winch', 'position', 'state', 'sent_by', 'expected_return', 'notes']
         widgets = {
             'date': DatePickerInput(options={"format": "YYYY-MM-DD"}),
             'sheave': forms.Select(attrs={'class': 'form-control'}),
@@ -1169,11 +1218,15 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
         self.fields['sheave'].label_from_instance = sheave_label
         self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
         self.fields['date'].required = True
+        self.setup_states()
         if self.action == 'edit':
-            self.fields['winch'].empty_label = 'None (in storage)'
+            if not self.instance.winch_id:
+                del self.fields['winch'], self.fields['position']
+            if self.instance.state == RETIRED:
+                self.fields.pop('state', None)
             self.lock_existing()
             return
-        if self.action == 'store':
+        if self.action in ('store', 'retire'):
             del self.fields['winch']
             del self.fields['position']
         else:
@@ -1194,11 +1247,16 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
         if not sheave or not when or self.errors:
             return cleaned
         if self.action == 'edit':
+            self.clean_states(cleaned, when)
             self.check_history(when, None)
             return cleaned
+        state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
+        self.instance.state = state
+        self.clean_states(cleaned, when)
         before = SheaveMove.previous_for(sheave, when)
+        self.refuse_retired(sheave, before)
         if before and before.winch_id == (winch.pk if winch else None) and \
-                (winch is None or before.position == position):
+                (before.position == position if winch else before.state == state):
             raise ValidationError(f'{sheave} is already at {before.place} on that date.')
         train = [s for s in winch.sheave_train(when) if s.pk != sheave.pk] if winch else []
         if any(s.position == position for s in train):
@@ -1234,11 +1292,10 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
 
 class LoadCellForm(ModelForm):
     """Adds and edits a load cell (Equipment › Load cells). Where it is is a load cell move."""
-    status = active_checkbox('Inactive load cells are not offered for new installs.')
 
     class Meta:
         model = LoadCell
-        fields = ['name', 'serial_number', 'manufacturer', 'model', 'capacity', 'status', 'notes']
+        fields = ['name', 'serial_number', 'manufacturer', 'model', 'capacity', 'notes']
         widgets = {
             'name': forms.TextInput(attrs={'placeholder': 'e.g. Overboarding sheave load pin'}),
             'capacity': forms.NumberInput(attrs={'min': '0', 'step': 'any'}),
@@ -1272,7 +1329,7 @@ def load_cell_places(when=None, cell=None):
         on = move.winch if move and move.winch_id else None
         if sheave.pk in full_sheaves or (on is not None and on.pk in measured):
             continue
-        sheaves.append((f'sheave:{sheave.pk}', f'{sheave}, ' + (f'on {on}' if on else 'in storage')))
+        sheaves.append((f'sheave:{sheave.pk}', f'{sheave}, ' + (f'on {on}' if on else 'off any winch')))
     return [(group, options) for group, options in (('Winches', winches), ('Sheaves', sheaves)) if options]
 
 
@@ -1282,22 +1339,25 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
     action 'install': into one place, chosen from one dropdown of the winches and sheaves free
     for it (load_cell_places): a winch measured by another load cell, or a sheave holding one,
     isn't offered. To swap load cells, take the old one out first.
-    action 'store': out to storage.
+    action 'store': out of its winch or sheave: not in use, shore-side or out for service
+    (equipment_state; out for service is where calibrations happen).
+    action 'retire': out of its winch or sheave, for good.
     load_cell / winch / sheave: what the page it was opened from decides, locked.
-    Editing: the date (within its neighbours) and notes only."""
+    Editing: the date (within its neighbours) and notes only (and when it's out for service,
+    who sent it and when it's expected back)."""
 
     place = PlaceField(label='Install in', widget=forms.Select(attrs={'class': 'form-control'}))
 
     class Meta:
         model = LoadCellMove
-        fields = ['date', 'load_cell', 'notes']
+        fields = ['date', 'load_cell', 'state', 'sent_by', 'expected_return', 'notes']
         widgets = {
             'date': DatePickerInput(options={"format": "YYYY-MM-DD"}),
             'load_cell': forms.Select(attrs={'class': 'form-control'}),
             'notes': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Notes'}),
         }
 
-    field_order = ['date', 'load_cell', 'place', 'notes']
+    field_order = ['date', 'load_cell', 'place', 'state', 'sent_by', 'expected_return', 'notes']
 
     def __init__(self, *args, action='install', load_cell=None, winch=None, sheave=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1305,6 +1365,7 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         self.fields['load_cell'].queryset = active_or_current(LoadCell, self.instance, 'load_cell')
         self.fields['load_cell'].label_from_instance = lambda cell: f'{cell} ({cell.place})'
         self.fields['date'].required = True
+        self.setup_states()
         if self.action == 'edit':
             move = self.instance
             value = f'winch:{move.winch_id}' if move.winch_id else f'sheave:{move.sheave_id}' if move.sheave_id else ''
@@ -1312,10 +1373,15 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
             self.fields['place'].required = False
             self.fields['place'].choices = [(value, move.place)]
             self.fields['place'].initial = value
+            if not value:
+                del self.fields['place']
+            if move.state == RETIRED:
+                self.fields.pop('state', None)
             self.lock_existing()
-            self.fields['place'].disabled = True
+            if 'place' in self.fields:
+                self.fields['place'].disabled = True
             return
-        if self.action == 'store':
+        if self.action in ('store', 'retire'):
             del self.fields['place']
         else:
             field = self.fields['place']
@@ -1341,8 +1407,13 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         if not cell or not when or self.errors:
             return cleaned
         if self.action == 'edit':
+            self.clean_states(cleaned, when)
             self.check_history(when, None)
             return cleaned
+        state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
+        self.instance.state = state
+        self.clean_states(cleaned, when)
+        self.refuse_retired(cell, LoadCellMove.previous_for(cell, when))
         winch = sheave = None
         if self.action == 'install':
             kind, _, pk = cleaned.get('place', '').partition(':')
@@ -1361,7 +1432,7 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         self.instance.winch, self.instance.sheave = winch, sheave
         before = LoadCellMove.previous_for(cell, when)
         if before and before.winch_id == (winch.pk if winch else None) and \
-                before.sheave_id == (sheave.pk if sheave else None):
+                before.sheave_id == (sheave.pk if sheave else None) and (winch or sheave or before.state == state):
             raise ValidationError(f'{cell} is already {before.place.lower()} on that date.')
         histories = [(str(cell), LoadCellMove.objects.filter(load_cell=cell))]
         if winch:
@@ -1373,6 +1444,60 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         if before and before.sheave_id:
             histories.append((f'sheave {before.sheave}', LoadCellMove.objects.filter(sheave=before.sheave_id)))
         self.check_history(when, histories)
+        return cleaned
+
+
+class WinchMoveForm(EquipmentMoveMixin, ModelForm):
+    """A winch going into a state (equipment_state): what's on it goes with it. Retiring
+    needs it empty: its tension member, sheaves and load cells off first (a tension member
+    onto a storage drum, or retired). Editing: the date (within its neighbours) and notes only
+    (and when it's out for service, who sent it and when it's expected back)."""
+
+    class Meta:
+        model = WinchMove
+        fields = ['date', 'winch', 'state', 'sent_by', 'expected_return', 'notes']
+        widgets = {
+            'date': DatePickerInput(options={"format": "YYYY-MM-DD"}),
+            'winch': forms.Select(attrs={'class': 'form-control'}),
+            'notes': forms.Textarea(attrs={'rows': 3, 'placeholder': 'Notes'}),
+        }
+
+    def __init__(self, *args, winch=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.action = 'edit' if self.instance.pk else 'state'
+        self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
+        self.fields['date'].required = True
+        self.setup_states(equipment_state.STATE_CHOICES)
+        if self.action == 'edit':
+            self.lock_existing()
+            return
+        if winch is not None:
+            # Offered even retired, so clean() can say why it can't change
+            self.fields['winch'].queryset = Winch.objects.filter(Q(status=True) | Q(pk=winch.pk))
+            self.lock('winch', winch)
+            now = winch.state.code
+            self.fields['state'].choices = [c for c in self.fields['state'].choices if c[0] != now]
+            self.fields['state'].widget.choices = self.fields['state'].choices
+            self.fields['state'].help_text = (f'Now: {winch.state.label}. Its tension member, sheaves and load '
+                                              'cells go with it; to retire it, take them off first.')
+
+    def clean(self):
+        cleaned = super().clean()
+        winch, when, state = cleaned.get('winch'), cleaned.get('date'), cleaned.get('state')
+        self.clean_states(cleaned, when)
+        if not winch or not when or self.errors:
+            return cleaned
+        if self.action == 'edit':
+            self.check_history(when, None)
+            return cleaned
+        before = WinchMove.previous_for(winch, when)
+        self.refuse_retired(winch, before)
+        if (before.state if before else equipment_state.IN_USE) == state:
+            raise ValidationError(f'{winch} is already {equipment_state.LABELS[state].lower()} on that date.')
+        if state == RETIRED and (held := winch.held_on(when)):
+            raise ValidationError(f'{winch} has {", ".join(held)} on it on that date. Take '
+                                  f'{"them" if len(held) > 1 else "it"} off first.')
+        self.check_history(when, [(str(winch), WinchMove.objects.filter(winch=winch))])
         return cleaned
 
 

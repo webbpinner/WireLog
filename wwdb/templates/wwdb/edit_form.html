@@ -15,7 +15,7 @@ directly, it is an ordinary page.
     {% if openvdm_url %}{% include "wwdb/includes/openvdm_fill.html" %}{% endif %}
     {% for field in form.hidden_fields %}{{ field }}{% endfor %}
     {% for field in form.visible_fields %}
-    {% include "wwdb/includes/field.html" with label_placeholder=True %}
+    {% include "wwdb/includes/field.html" with label_placeholder=True show_when=field.field.show_when required=field.field.required_when_shown %}
     {% endfor %}
     <button type="submit" class="btn btn-primary">Save</button>
     <a href="{{ cancel_url }}" class="btn btn-secondary" data-modal-hide>Cancel</a>

@@ -13,9 +13,13 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
 
 <div class="d-flex flex-wrap align-items-center mb-4" style="gap: 12px">
     <h1 class="mb-0">{{ sheave.name }}</h1>
-    {% if sheave.status %}<span class="badge badge-success">Active</span>{% else %}<span class="badge badge-secondary">Inactive</span>{% endif %}
+    {% include "wwdb/includes/state_badge.html" %}
     <div class="ml-auto d-flex" style="gap: 8px">
-        <a class="btn btn-primary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}">Move sheave</a>
+        {% if not state.is_retired %}
+        <a class="btn btn-primary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}">Move onto a winch</a>
+        <a class="btn btn-outline-secondary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;remove=1">{% if move.winch %}Remove{% else %}Change state{% endif %}</a>
+        <a class="btn btn-outline-danger btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;retire=1">Retire</a>
+        {% endif %}
         {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'sheave_edit' sheave.pk %}">Edit details</a>{% endif %}
     </div>
 </div>
@@ -42,11 +46,12 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
                 {% if move.winch %}
                 <p class="mb-1"><a href="{% url 'winchdetail' move.winch.pk %}">{{ move.winch }}</a>, position {{ move.position }} in its sheave train</p>
                 <p class="text-muted small mb-0">Since {{ move.date|date:"Y-m-d"|default:"before records began" }}</p>
+                <p class="mb-0 mt-2">State: {{ state.label }}{% if state.holder %} <span class="text-muted small">(the state of {{ state.holder }})</span>{% endif %}{% if state.details %}<span class="text-muted small d-block">{{ state.details|capfirst }}</span>{% endif %}</p>
                 {% elif move %}
-                <p class="mb-1">In storage</p>
+                <p class="mb-1">{{ state.label }}{% if state.holder %} <span class="text-muted small">(the state of {{ state.holder }})</span>{% endif %}{% if state.details %}<span class="text-muted small d-block">{{ state.details|capfirst }}</span>{% endif %}</p>
                 <p class="text-muted small mb-0">Since {{ move.date|date:"Y-m-d"|default:"before records began" }}</p>
                 {% else %}
-                <p class="text-muted mb-0">Not placed yet: move it onto a winch or into storage.</p>
+                <p class="text-muted mb-0">Not placed yet: move it onto a winch, or record its state.</p>
                 {% endif %}
             </div>
         </div>

@@ -5,7 +5,8 @@
 {% block content %}
 <div class="table-actions">
 {% include "wwdb/includes/add_button.html" with add_url=install_url label="Put on a winch" title="Put a tension member on a winch" %}
-{% include "wwdb/includes/add_button.html" with add_url=store_url label="Move to storage" title="Move a tension member to storage" %}
+{% include "wwdb/includes/add_button.html" with add_url=store_url label="Move to a storage drum" title="Move a tension member to a storage drum" %}
+{% include "wwdb/includes/add_button.html" with add_url=retire_url label="Retire" title="Retire a tension member" %}
 </div>
 <table id="table" class="display nowrap" style="width:100%">
     <thead>

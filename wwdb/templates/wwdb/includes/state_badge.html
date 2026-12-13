@@ -1,0 +1,5 @@
+{% comment %}
+A piece of equipment's state (equipment_state.State) as a badge, with state=. Out for
+service past its expected return also gets an Overdue badge.
+{% endcomment %}
+<span class="badge {{ state.badge }}">{{ state.label }}</span>{% if state.overdue %} <span class="badge badge-danger" title="Expected back {{ state.expected_return|date:'Y-m-d' }}">Overdue</span>{% endif %}

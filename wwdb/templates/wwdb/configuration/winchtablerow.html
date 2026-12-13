@@ -11,7 +11,7 @@
         {% if user.is_authenticated %}<div class="small"><a href="{% url 'wirelocationadd' %}?winch={{ winch.pk }}">Record a wire move</a></div>{% endif %}
         {% endif %}
     </td>
-    <td>{{ winch.status|yesno:"Active,Inactive,Inactive" }}</td>
+    <td>{% include "wwdb/includes/state_badge.html" with state=winch.state %}</td>
     <td>{{ winch.manufacturer|default:"" }}</td>
     {# Live state, as on the winch's page (views.winch_listening), then its settings. #}
     <td data-order="{{ winch.listening }}">

@@ -17,7 +17,7 @@ measures now (its own, or its sheave's).
         <th>Where it is</th>
         <th>Measures</th>
         <th>Capacity</th>
-        <th>Status</th>
+        <th>State</th>
         <th class="actions-col all" data-orderable="false">Actions</th>
     </thead>
     <tbody>
@@ -28,7 +28,7 @@ measures now (its own, or its sheave's).
         <td>{{ cell.place }}</td>
         <td>{% with winch=cell.measures %}{% if winch %}<a href="{% url 'winchdetail' winch.pk %}">{{ winch }}</a>{% else %}<span class="text-muted">Nothing</span>{% endif %}{% endwith %}</td>
         <td>{% if cell.capacity %}{{ cell.capacity|floatformat:"-1" }} lbs{% else %}—{% endif %}</td>
-        <td>{{ cell.status|yesno:"Active,Inactive" }}</td>
+        <td>{% include "wwdb/includes/state_badge.html" with state=cell.state %}</td>
         <td class="actions-col">
             {% url 'loadcelldetail' cell.pk as edit_link %}
             {% url 'loadcell_delete' cell.pk as delete_url %}

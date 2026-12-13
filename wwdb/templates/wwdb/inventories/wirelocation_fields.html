@@ -27,11 +27,18 @@ cutback form.
 {% include "wwdb/includes/field.html" with field=form.winch %}
 {% endif %}
 
-{% include "wwdb/includes/field.html" with field=form.location %}
+{# A storage drum's state; who sent it out for service and when it's due back (equipment_state) #}
+{% if form.state %}
+{% include "wwdb/includes/field.html" with field=form.state %}
+<div class="form-row">
+    {% if form.sent_by %}{% include "wwdb/includes/field.html" with field=form.sent_by cols="col-md-6" show_when=form.sent_by.field.show_when required=True %}{% endif %}
+    {% if form.expected_return %}{% include "wwdb/includes/field.html" with field=form.expected_return cols="col-md-6" show_when=form.expected_return.field.show_when %}{% endif %}
+</div>
+{% endif %}
 
 {# Only when the winch has another tension member, which this move takes off #}
 {% if form.displaced %}
-{% include "wwdb/includes/field.html" with field=form.displaced_location %}
+{% include "wwdb/includes/field.html" with field=form.displaced_state %}
 {% endif %}
 
 {% include "wwdb/includes/field.html" with field=form.notes %}

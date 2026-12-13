@@ -15,6 +15,8 @@ import mysql.connector
 import logging
 import os
 from django.conf import settings
+from wwdb import equipment_state
+from wwdb.equipment_state import StateFields
 
 
 logging.basicConfig(filename='debug.txt', level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -775,21 +777,6 @@ class DeploymentType(models.Model):
     def __str__(self):
         return str(self.name)
 
-class Location(models.Model):
-    id = models.AutoField(db_column='Id', primary_key=True, blank=True, null=False)  
-    location = models.TextField(db_column='Location', null=True, verbose_name='Location', validators=[validate_commas])  
-
-    class Meta:
-        managed = True
-        db_table = 'Location'
-        verbose_name_plural = "Location"
-        ordering = ['location']
-
-
-    def __str__(self):
-        return str(self.location)
-		
-
 class Dynomometer(models.Model):
     id = models.AutoField(db_column='Id', primary_key=True, blank=True, null=False)  
     name = models.TextField(db_column='Name', blank=True, null=True, verbose_name='Name', validators=[validate_commas])  
@@ -1094,6 +1081,29 @@ class Winch(models.Model):
             calibrations = calibrations.filter(Q(date__lte=when) | Q(date__isnull=True))
         return calibrations
 
+    def state_on(self, when=None):
+        """Its state on `when` (None: now), as equipment_state.State, from its state moves
+        (WinchMove). One with none is in use, as winches were before states were kept."""
+        move = WinchMove.previous_for(self, when)
+        if move is None:
+            return equipment_state.State(equipment_state.IN_USE)
+        return equipment_state.State(move.state, move)
+
+    @property
+    def state(self):
+        return self.state_on()
+
+    def held_on(self, when=None):
+        """What's on or in it on `when`, in words: its tension member, sheaves and load cells
+        (each must come off before it's retired)."""
+        held = []
+        if (wire := self.wire_on(when or date.today())) is not None:
+            held.append(f'tension member {wire}')
+        held += [f'sheave {s}' for s in self.sheave_train(when)]
+        held += [f'load cell {c}' for c in LoadCell.objects.filter(moves__winch=self).distinct()
+                 if (i := c.install_on(when)) is not None and i.winch_id == self.pk]
+        return held
+
     def sheave_train(self, when=None):
         """The sheaves on this winch on date `when` (None: now), in order, each with its
         `position` set: those whose move in effect then put them here."""
@@ -1291,12 +1301,19 @@ class Wire(models.Model):
         d=self.wirelocation_set.order_by('date', 'id').last()
         return d
 
+    def state_on(self, when=None):
+        """Its state on `when` (None: now), as equipment_state.State: on a winch, the
+        winch's; on a storage drum, its own. One never moved is not in use."""
+        move = WireLocation.previous_for(self, when)
+        if move is None:
+            return equipment_state.State(equipment_state.NOT_IN_USE)
+        if move.winch_id:
+            return move.winch.state_on(when).held_by(move.winch)
+        return equipment_state.State(move.state or equipment_state.NOT_IN_USE, move)
+
     @property
-    def active_location(self):
-        if not self.active_wire_location:
-            return None
-        d=self.active_wire_location.location
-        return d
+    def state(self):
+        return self.state_on()
 
     @property
     def active_winch(self):
@@ -1451,10 +1468,25 @@ class Sheave(models.Model):
         move = self.current_move
         return move.place if move else 'Not placed yet'
 
+    def state_on(self, when=None):
+        """Its state on `when` (None: now): on a winch, the winch's; off one, its own. One
+        never moved is not in use."""
+        move = SheaveMove.previous_for(self, when)
+        if move is None:
+            return equipment_state.State(equipment_state.NOT_IN_USE)
+        if move.winch_id:
+            return move.winch.state_on(when).held_by(move.winch)
+        return equipment_state.State(move.state or equipment_state.NOT_IN_USE, move)
 
-class SheaveMove(models.Model):
-    """A sheave going onto a winch's sheave train at a position, or into storage (no winch),
-    on a date. No date means before records began: the sheave was there from the start."""
+    @property
+    def state(self):
+        return self.state_on()
+
+
+class SheaveMove(StateFields):
+    """A sheave going onto a winch's sheave train at a position, or off it into a state (no
+    winch: equipment_state), on a date. No date means before records began: the sheave was
+    there from the start."""
     sheave = models.ForeignKey(Sheave, on_delete=models.CASCADE, related_name='moves', verbose_name='Sheave')
     date = models.DateField(blank=True, null=True, verbose_name='Date',
                             validators=[MaxValueValidator(limit_value=date.today)])
@@ -1476,7 +1508,16 @@ class SheaveMove(models.Model):
     def place(self):
         if self.winch_id:
             return f'{self.winch}, position {self.position}'
-        return 'In storage'
+        return equipment_state.unheld_place(self.state)
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        equipment_state.sync_status(self.sheave, SheaveMove.objects.filter(sheave=self.sheave_id))
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        equipment_state.sync_status(self.sheave, SheaveMove.objects.filter(sheave=self.sheave_id))
+        return result
 
     def histories(self):
         """For equipment_history, of an existing move: the sheave's moves, and the moves onto
@@ -1507,7 +1548,8 @@ class SheaveMove(models.Model):
 class LoadCell(models.Model):
     """A load cell, as a piece of equipment: what measures a winch's tension, and what a
     calibration calibrates. Where it is comes from its installs (LoadCellMove): in a winch
-    (e.g. a load pin), in a sheave (e.g. an instrumented overboarding sheave), or in storage.
+    (e.g. a load pin), in a sheave (e.g. an instrumented overboarding sheave), or out of them in
+    a state (equipment_state).
     The winch it measures is worked out: its own, or its sheave's on that date."""
     name = models.TextField(verbose_name='Name', validators=[validate_commas],
                             help_text='e.g. Overboarding sheave load pin.')
@@ -1529,9 +1571,25 @@ class LoadCell(models.Model):
         """Its install in effect on date `when` (None: now), or None."""
         return LoadCellMove.previous_for(self, when)
 
+    def state_on(self, when=None):
+        """Its state on `when` (None: now): in a winch or sheave, that one's; out of one, its
+        own. One never installed is not in use."""
+        install = self.install_on(when)
+        if install is None:
+            return equipment_state.State(equipment_state.NOT_IN_USE)
+        if install.winch_id:
+            return install.winch.state_on(when).held_by(install.winch)
+        if install.sheave_id:
+            return install.sheave.state_on(when).held_by(install.sheave)
+        return equipment_state.State(install.state or equipment_state.NOT_IN_USE, install)
+
+    @property
+    def state(self):
+        return self.state_on()
+
     def measures(self, when=None):
         """The winch whose tension it measures on `when`: the winch it's in, or the winch its
-        sheave is on then. None in storage, or in a sheave in storage."""
+        sheave is on then. None out of them, or in a sheave off any winch."""
         install = self.install_on(when)
         if install is None:
             return None
@@ -1548,9 +1606,9 @@ class LoadCell(models.Model):
         return install.place if install else 'Not installed yet'
 
 
-class LoadCellMove(models.Model):
-    """A load cell installed in a winch or in a sheave (one of them), or taken out to storage
-    (neither), on a date. No date means before records began."""
+class LoadCellMove(StateFields):
+    """A load cell installed in a winch or in a sheave (one of them), or out of them into a
+    state (neither: equipment_state), on a date. No date means before records began."""
     load_cell = models.ForeignKey(LoadCell, on_delete=models.CASCADE, related_name='moves', verbose_name='Load cell')
     date = models.DateField(blank=True, null=True, verbose_name='Date',
                             validators=[MaxValueValidator(limit_value=date.today)])
@@ -1575,7 +1633,16 @@ class LoadCellMove(models.Model):
             return f'In {self.winch}'
         if self.sheave_id:
             return f'In sheave {self.sheave}'
-        return 'In storage'
+        return equipment_state.unheld_place(self.state)
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        equipment_state.sync_status(self.load_cell, LoadCellMove.objects.filter(load_cell=self.load_cell_id))
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        equipment_state.sync_status(self.load_cell, LoadCellMove.objects.filter(load_cell=self.load_cell_id))
+        return result
 
     def histories(self):
         """For equipment_history, of an existing move: the load cell's moves, and the
@@ -1606,7 +1673,10 @@ class LoadCellMove(models.Model):
         return moves.order_by(models.F('date').asc(nulls_first=True), 'id').last()
 
 
-class WireLocation(models.Model):
+class WireLocation(StateFields):
+    """A tension member going onto a winch, or onto a storage drum in a state (no winch:
+    equipment_state), on a date; retiring it takes it off any drum. No date: before records
+    began."""
     id = models.AutoField(db_column='Id', primary_key=True, blank=True, null=False)  
     date= models.DateField(db_column='Date', blank=True, null=True, verbose_name='Date', validators=[MaxValueValidator(limit_value=date.today)])  
     enteredby = models.ForeignKey(User, models.DO_NOTHING, db_column='EnteredBy', blank=True, null=True, verbose_name='Entered by')  
@@ -1614,7 +1684,6 @@ class WireLocation(models.Model):
     operator = models.TextField(db_column='Operator', blank=True, null=True, verbose_name='Operator', validators=[validate_commas],
                                 help_text='Kept as a name, so it stays on the record if the operator is later made inactive or removed.')
     winch = models.ForeignKey(Winch, models.DO_NOTHING, db_column='WinchId', blank=True, null=True, verbose_name='Winch')  
-    location = models.ForeignKey(Location, models.DO_NOTHING, db_column='LocationId', blank=True, null=True, verbose_name='Location')  
     notes = models.TextField(db_column='Notes', blank=True, null=True, verbose_name='notes', validators=[validate_commas])  
 
     class Meta:
@@ -1623,14 +1692,26 @@ class WireLocation(models.Model):
         verbose_name_plural = "WireLocation"
         
     def __str__(self):
-        return str(self.location)
+        return f'{self.wireid}: {self.place}'
 
     @property
     def place(self):
-        """Where this move put the tension member: its winch, or a storage
-        drum when there is none, and the location."""
-        holder = str(self.winch) if self.winch_id else 'Storage drum'
-        return f'{holder}, {self.location}' if self.location_id else holder
+        """Where this move put the tension member: its winch, or a storage drum in a state,
+        or retired."""
+        if self.winch_id:
+            return str(self.winch)
+        return equipment_state.unheld_place(self.state, 'Storage drum, ')
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.wireid_id:
+            equipment_state.sync_status(self.wireid, WireLocation.objects.filter(wireid=self.wireid_id))
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        if self.wireid_id:
+            equipment_state.sync_status(self.wireid, WireLocation.objects.filter(wireid=self.wireid_id))
+        return result
 
     @staticmethod
     def previous_for(wire, when, move=None):
@@ -1640,7 +1721,7 @@ class WireLocation(models.Model):
         the order entered: all of them come before a new move, only those
         entered earlier before an existing one. Moves with no date count
         as the earliest."""
-        moves = WireLocation.objects.filter(wireid=wire).select_related('winch', 'location')
+        moves = WireLocation.objects.filter(wireid=wire).select_related('winch')
         if move is not None and move.pk:
             moves = moves.exclude(pk=move.pk)
         if when is not None:
@@ -1669,7 +1750,7 @@ class WireLocation(models.Model):
         wire_ids = {move.wireid_id for move in moves if move.wireid_id}
         before, last = {}, {}
         history = (WireLocation.objects.filter(wireid__in=wire_ids)
-                   .select_related('winch', 'location').order_by('date', 'id'))
+                   .select_related('winch').order_by('date', 'id'))
         for move in history:
             before[move.pk] = last.get(move.wireid_id)
             last[move.wireid_id] = move
@@ -1696,3 +1777,46 @@ class WireLocation(models.Model):
             return formatdate
 
 
+class WinchMove(StateFields):
+    """A winch going into a state (equipment_state), on a date: what it holds goes with it.
+    No date means before records began."""
+    winch = models.ForeignKey(Winch, on_delete=models.CASCADE, related_name='state_moves', verbose_name='Winch')
+    date = models.DateField(blank=True, null=True, verbose_name='Date',
+                            validators=[MaxValueValidator(limit_value=date.today)])
+    enteredby = models.ForeignKey(User, models.SET_NULL, blank=True, null=True, verbose_name='Entered by')
+    notes = models.TextField(blank=True, default='', verbose_name='Notes', validators=[validate_commas])
+
+    class Meta:
+        ordering = [models.F('date').asc(nulls_first=True), 'id']
+
+    def __str__(self):
+        return f'{self.winch}: {self.place}'
+
+    @property
+    def place(self):
+        return equipment_state.LABELS.get(self.state, '')
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        equipment_state.sync_status(self.winch, WinchMove.objects.filter(winch=self.winch_id))
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        equipment_state.sync_status(self.winch, WinchMove.objects.filter(winch=self.winch_id))
+        return result
+
+    def histories(self):
+        """For equipment_history, of an existing move: the winch's state moves."""
+        return [(str(self.winch), WinchMove.objects.filter(winch=self.winch_id))]
+
+    @staticmethod
+    def previous_for(winch, when, move=None):
+        """The winch's state move in effect on date `when` (None: now), before `move` (one
+        being edited) or a new one. Same day: in the order entered; no date: earliest."""
+        moves = WinchMove.objects.filter(winch=winch)
+        if move is not None and move.pk:
+            moves = moves.exclude(pk=move.pk)
+        if when is not None:
+            same_day = Q(date=when, id__lt=move.pk) if move is not None and move.pk else Q(date=when)
+            moves = moves.filter(Q(date__lt=when) | same_day | Q(date__isnull=True))
+        return moves.order_by(models.F('date').asc(nulls_first=True), 'id').last()

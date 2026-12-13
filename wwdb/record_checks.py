@@ -6,7 +6,8 @@ winch and start alone). Nothing here changes a record: each is fixed by hand.
 
 from dataclasses import dataclass
 
-from wwdb.models import Cast, LoadCellMove, SheaveMove, Winch, WireLocation
+from wwdb import equipment_state
+from wwdb.models import Cast, LoadCell, LoadCellMove, Sheave, SheaveMove, Winch, Wire, WireLocation
 
 
 @dataclass
@@ -139,3 +140,33 @@ def casts_without_load_cell():
         if not measured[key]:
             found.append(cast)
     return found
+
+
+def casts_on_winches_not_in_use():
+    """Casts on a winch that wasn't in use on their start date (equipment_state): ashore, out
+    for service, or not in use, e.g. a portable winch still sending data. Newest first, each
+    with .winch_state."""
+    states = {}
+    found = []
+    for cast in Cast.objects.filter(startdate__isnull=False, winch__isnull=False).select_related('winch') \
+            .order_by('-startdate'):
+        key = (cast.winch_id, cast.startdate.date())
+        if key not in states:
+            states[key] = cast.winch.state_on(key[1])
+        if states[key].code != equipment_state.IN_USE:
+            cast.winch_state = states[key]
+            found.append(cast)
+    return found
+
+
+def overdue_from_service():
+    """Equipment out for service past the date it was expected back: (the equipment, its page's
+    URL name, its State), the longest overdue first."""
+    found = []
+    for model, page in ((Winch, 'winchdetail'), (Wire, 'wiredetail'), (Sheave, 'sheavedetail'),
+                        (LoadCell, 'loadcelldetail')):
+        for item in model.objects.all():
+            state = item.state
+            if state.overdue and state.holder is None:
+                found.append((item, page, state))
+    return sorted(found, key=lambda entry: entry[2].expected_return)

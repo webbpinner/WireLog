@@ -101,11 +101,10 @@ urlpatterns = [
     path('inventories/wirelocation/<int:id>/edit/', views.wirelocationedit, name='wirelocationedit'),
     path('inventories/<int:id>/wirelocationdelete/', views.wirelocationdelete, name='wirelocationdelete'),
     path('inventories/wirelocationlist/', views.wirelocationlist, name='wirelocationlist'),
+    path('configuration/winches/states/add/', views.winchmove_add, name='winchmove_add'),
+    path('configuration/winches/states/<int:pk>/edit/', views.winchmove_edit, name='winchmove_edit'),
+    path('configuration/winches/states/<int:pk>/delete/', views.winchmove_delete, name='winchmove_delete'),
     path('inventories/record-checks/', views.record_checks, name='record_checks'),
-    path('inventories/locationadd/', views.locationadd, name='locationadd'),
-    path('inventories/location/<int:id>/edit/', views.locationedit, name='locationedit'),
-    path('inventories/<int:id>/locationdelete/', views.locationdelete, name='locationdelete'),
-    path('inventories/locationlist/', views.locationlist, name='locationlist'),
 
 
 

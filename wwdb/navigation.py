@@ -48,7 +48,6 @@ SECTIONS = [
         ('terminationtypelist', 'Termination types'),
         ('lubricationtypelist', 'Lubrication types'),
         ('wireropedatalist', 'Wire types'),
-        ('locationlist', 'Locations'),
     ]),
     ('system', 'System', True, [
         ('logging_status', 'Logging status'),

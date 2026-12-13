@@ -102,4 +102,29 @@ rule that a tension member is used only while installed on a winch, one at a tim
 {% else %}
 <p class="text-success">Every cast's winch had a load cell recorded on the cast's date.</p>
 {% endif %}
+
+<h2 class="h4 mt-4">Equipment states</h2>
+{% if casts_not_in_use %}
+<p class="mb-1"><strong>{{ casts_not_in_use|length }} cast{{ casts_not_in_use|length|pluralize }}</strong> on a winch that wasn't in use on the cast's date:</p>
+<ul>
+    {% for cast in casts_not_in_use|slice:":20" %}
+    <li><a href="{% url 'castdetail' cast.pk %}">{{ cast.winch }}, {{ cast.startdate|date:"Y-m-d H:i" }}</a> <span class="text-muted">({{ cast.winch_state.label|lower }})</span></li>
+    {% endfor %}
+    {% if casts_not_in_use|length > 20 %}<li>and {{ casts_not_in_use|length|add:"-20" }} more</li>{% endif %}
+</ul>
+<p class="small text-muted">Record the winch's state change (its page, Change state), dated on or before these casts, or check the casts.</p>
+{% else %}
+<p class="text-success">Every cast's winch was in use on the cast's date.</p>
+{% endif %}
+{% if overdue %}
+<p class="mb-1"><strong>{{ overdue|length }} item{{ overdue|length|pluralize }}</strong> out for service past the date expected back:</p>
+<ul>
+    {% for item, page, state in overdue %}
+    <li><a href="{% url page item.pk %}">{{ item }}</a>: {{ state.details }}</li>
+    {% endfor %}
+</ul>
+<p class="small text-muted">Record its return, or edit the move's expected date.</p>
+{% else %}
+<p class="text-success">Nothing out for service is overdue.</p>
+{% endif %}
 {% endblock content %}
