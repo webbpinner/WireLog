@@ -3305,6 +3305,37 @@ class LiveDashboardTests(TestCase):
         self.assertEqual(winch['cast']['deployment'], 'CTD')
         self.assertEqual(winch['cast']['end_url'], reverse('castend', args=[cast.pk]))
 
+    def test_home_page_has_live_cards_for_everyone(self):
+        """The home page shows a winch's live card while a cast is on it, logged in or not:
+        the cards start hidden and its script shows the casting ones."""
+        self.client.logout()
+        response = self.client.get(reverse('home'))
+        self.assertContains(response, 'id="winch-%d"' % self.winch.id)
+        self.assertContains(response, 'const onlyCasting = true;')
+        self.assertContains(response, 'const canStartCasts = false;')
+        self.assertContains(response, 'js/echarts.wirelog.min.js')
+        self.assertNotContains(response, 'No stream')
+
+    def test_live_page_shows_every_card(self):
+        response = self.client.get(reverse('live_dashboard'))
+        self.assertContains(response, 'const onlyCasting = false;')
+        self.assertContains(response, 'const canStartCasts = true;')
+
+    def test_live_data_is_public_without_the_end_cast_link(self):
+        cast = Cast.objects.create(winch=self.winch, startdate=datetime.now() - timedelta(minutes=5))
+        self.client.logout()
+        data = self.get(self.status())
+        self.assertEqual(data['winches'][0]['reading']['tension'], 1500.0)
+        self.assertNotIn('end_url', data['winches'][0]['cast'])
+        self.client.force_login(User.objects.get(username='user'))
+        self.assertEqual(self.get(self.status())['winches'][0]['cast']['end_url'], reverse('castend', args=[cast.pk]))
+
+    def test_live_page_still_needs_a_login(self):
+        self.client.logout()
+        response = self.client.get(reverse('live_dashboard'))
+        self.assertRedirects(response, f"{reverse('login')}?next={reverse('live_dashboard')}",
+                             fetch_redirect_response=False)
+
     def test_logger_records_the_latest_reading(self):
         source = open('/app/listen_write.py').read()
         self.assertIn('stream["latest"] = {', source)

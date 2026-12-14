@@ -1,6 +1,14 @@
 ﻿<!--template/home.html-->
-<!DOCTYPE html>
 {% extends "wwdb/base.html" %}
+{% comment %}
+The landing page, public. While a cast is happening, the winch's live card
+shows over the background (wwdb/includes/live_cards.html, views.home).
+{% endcomment %}
+{% load static %}
+
+{% block extra_head %}
+{% if winches %}<script type="text/javascript" src="{% static 'js/echarts.wirelog.min.js' %}"></script>{% endif %}
+{% endblock extra_head %}
 
 {% block content %}
 <style>
@@ -13,8 +21,24 @@
         background-image: url("/static/img/home_background.jpg");
         background-size: cover; /* Cover the entire screen */
         background-position: bottom right; /* Center the image */
+        background-attachment: fixed;
         position: relative;
     }
+    /* A cast on: room for the cards under the fixed header, and scrolling */
+    body.home-live { overflow: auto; height: auto; min-height: 100vh; }
+    #home-live { padding-top: 70px; }
+    #home-live .live-card { box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .25); }
 </style>
 
+{% if winches %}
+<div id="home-live">
+{% include "wwdb/includes/live_cards.html" %}
+</div>
+<script>
+document.addEventListener('live:updated', function () {
+    const casting = document.querySelector('#home-live .live-card:not([hidden])') !== null;
+    document.body.classList.toggle('home-live', casting);
+});
+</script>
+{% endif %}
 {% endblock content %}

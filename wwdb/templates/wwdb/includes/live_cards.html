@@ -1,0 +1,279 @@
+{% comment %}
+The live cards: a card per winch with its tension gauge, readings, a scrolling
+trace and its open cast, polled from views.live_data once a second; the logger
+puts each winch's latest reading in its status file every second, so a reading
+is one to two seconds old when shown. Used by Casts › Live (casts/live.html)
+and the home page, which sets only_casting: a winch's card shows only while a
+cast is happening on it. Start cast and End cast are for logged-in users.
+Needs ECharts (js/echarts.wirelog.min.js) in the page's head.
+{% endcomment %}
+{% for winch in winches %}
+<div class="card live-card mt-3" id="winch-{{ winch.id }}" data-winch="{{ winch.id }}"{% if only_casting %} hidden{% endif %}>
+    <div class="card-header d-flex align-items-center flex-wrap">
+        <h2 class="h5 mb-0 mr-3">{{ winch.name }}</h2>
+        <span class="text-muted small" data-field="wire"></span>
+        <span class="badge ml-auto" data-field="state"></span>
+    </div>
+    <div class="live-banner" data-field="banner" role="alert"></div>
+    <div class="card-body">
+        <div class="row">
+            <div class="col-lg-4">
+                <div class="live-gauge" data-chart="gauge"></div>
+                <div class="text-center small text-muted" data-field="limits"></div>
+            </div>
+            <div class="col-lg-8">
+                <div class="row live-tiles">
+                    <div class="col-6 col-md-3"><div class="live-tile">
+                        <div class="live-label">Payout</div>
+                        <div class="live-value" data-field="payout">–</div>
+                    </div></div>
+                    <div class="col-6 col-md-3"><div class="live-tile">
+                        <div class="live-label">Speed</div>
+                        <div class="live-value" data-field="speed">–</div>
+                        <div class="live-sub" data-field="direction"></div>
+                    </div></div>
+                    <div class="col-6 col-md-3"><div class="live-tile">
+                        <div class="live-label" title="The tension member's meter mark at the block">Meter mark</div>
+                        <div class="live-value" data-field="mark">–</div>
+                    </div></div>
+                    <div class="col-6 col-md-3"><div class="live-tile">
+                        <div class="live-label">Last reading</div>
+                        <div class="live-value" data-field="age">–</div>
+                        <div class="live-sub" data-field="time"></div>
+                    </div></div>
+                </div>
+                <div class="live-trace" data-chart="trace"></div>
+            </div>
+        </div>
+    </div>
+    <div class="card-footer d-flex align-items-center flex-wrap" data-field="cast"></div>
+</div>
+{% endfor %}
+
+<style>
+    .live-gauge { height: 260px; }
+    .live-trace { height: 200px; margin-top: 8px; }
+    .live-tile { border: 1px solid #dee2e6; border-radius: .25rem; padding: 8px 10px; margin-bottom: 8px; min-height: 92px; }
+    .live-label { font-size: .8rem; color: #6c757d; }
+    .live-value { font-size: 1.6rem; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .live-unit { font-size: .55em; font-weight: 400; color: #6c757d; margin-left: .2em; }
+    .live-sub { font-size: .8rem; color: #6c757d; }
+    .live-banner { display: none; padding: 6px 20px; font-weight: 600; }
+    .live-banner.over { display: block; background: #dc3545; color: #fff; }
+    .live-banner.alarm { display: block; background: #ffc107; color: #212529; }
+    .live-card.stale .live-gauge, .live-card.stale .live-value { opacity: .45; }
+</style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const dataUrl = "{% url 'live_data' %}";
+    // On the home page: a winch's card only while a cast is happening on it
+    const onlyCasting = {{ only_casting|yesno:'true,false' }};
+    const canStartCasts = {{ user.is_authenticated|yesno:'true,false' }};
+    const castStartUrl = "{% url 'caststart' %}";
+    const staleSeconds = {{ stale_seconds }};
+    const windowMs = {{ trace_minutes }} * 60000;
+    const cards = {};
+
+    const toMs = function (text) { return Date.parse(text.replace(' ', 'T') + 'Z'); };
+    const fmt = function (v, d) { return v == null ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }); };
+    const esc = function (text) { const div = document.createElement('div'); div.textContent = text; return div.innerHTML; };
+    const niceCeil = function (v) { const p = Math.pow(10, Math.floor(Math.log10(v))); return Math.ceil(v / p * 2) / 2 * p; };
+
+    document.querySelectorAll('.live-card').forEach(function (el) {
+        const card = {
+            el: el,
+            field: function (name) { return el.querySelector('[data-field="' + name + '"]'); },
+            gauge: echarts.init(el.querySelector('[data-chart="gauge"]')),
+            trace: echarts.init(el.querySelector('[data-chart="trace"]')),
+            points: [], lastTime: null, lastPayout: null, direction: '', gaugeMax: null, peak: null,
+        };
+        cards[el.dataset.winch] = card;
+    });
+    window.addEventListener('resize', function () {
+        Object.values(cards).forEach(function (c) { c.gauge.resize(); c.trace.resize(); });
+    });
+
+    function gaugeOption(card, info, tension) {
+        const swt = info.swt, alarm = info.alarm;
+        const needed = Math.max(1000, (swt || 0) * 1.2, (alarm || 0) * 1.2, (tension || 0) * 1.1);
+        if (!card.gaugeMax || needed > card.gaugeMax) { card.gaugeMax = niceCeil(needed); }
+        const max = card.gaugeMax;
+        // Green up to the alarm setpoint, amber to the safe working tension, red past it.
+        let bands = [[1, '#6c8ebf']];
+        if (swt) {
+            bands = alarm && alarm < swt
+                ? [[alarm / max, '#28a745'], [swt / max, '#ffc107'], [1, '#dc3545']]
+                : [[swt / max, '#28a745'], [1, '#dc3545']];
+        }
+        return {
+            animationDurationUpdate: 300,
+            series: [{
+                type: 'gauge', min: 0, max: max, startAngle: 210, endAngle: -30, radius: '95%', center: ['50%', '58%'],
+                splitNumber: 5,
+                axisLine: { lineStyle: { width: 14, color: bands } },
+                axisTick: { distance: -14, length: 5, lineStyle: { color: '#fff' } },
+                splitLine: { distance: -14, length: 14, lineStyle: { color: '#fff', width: 2 } },
+                axisLabel: { distance: 20, color: '#6c757d', fontSize: 11,
+                             formatter: function (v) { return v >= 1000 ? (v / 1000) + 'k' : v; } },
+                pointer: { width: 5, itemStyle: { color: '#343a40' } },
+                anchor: { show: true, size: 12, itemStyle: { color: '#343a40' } },
+                title: { offsetCenter: [0, '70%'], fontSize: 13, color: '#6c757d' },
+                detail: { valueAnimation: false, offsetCenter: [0, '40%'], fontSize: 26, fontWeight: 600,
+                          formatter: function (v) { return tension == null ? '–' : Math.round(v) + ' lbs'; } },
+                data: [{ value: tension == null ? 0 : tension, name: 'Tension' }],
+            }],
+        };
+    }
+
+    function traceOption(card, info) {
+        const newest = card.points.length ? card.points[card.points.length - 1][0] : Date.now();
+        const series = [{ name: 'Tension', type: 'line', data: card.points, symbol: 'none', color: '#007bff',
+                          connectNulls: false, lineStyle: { width: 1.5 } }];
+        if (info.swt) {
+            series[0].markLine = { symbol: 'none', silent: true,
+                data: [{ yAxis: info.swt, lineStyle: { color: '#dc3545', type: 'dashed' },
+                         label: { formatter: 'SWT', color: '#dc3545', position: 'insideEndTop' } }] };
+        }
+        return {
+            useUTC: true, animation: false,
+            grid: { left: 55, right: 15, top: 25, bottom: 25 },
+            title: { text: 'Tension, last {{ trace_minutes }} minutes (lbs)', left: 55, top: 0, textStyle: { fontSize: 12, fontWeight: 'normal', color: '#6c757d' } },
+            tooltip: { trigger: 'axis', valueFormatter: function (v) { return fmt(v, 0) + ' lbs'; } },
+            xAxis: { type: 'time', min: newest - windowMs, max: newest },
+            yAxis: { type: 'value', scale: true, axisLabel: { showMaxLabel: false },
+                     max: function (v) { return info.swt ? Math.max(v.max, info.swt * 1.05) : v.max; } },
+            series: series,
+        };
+    }
+
+    function updateCast(card, info, tension) {
+        const box = card.field('cast');
+        if (!info.cast) {
+            box.innerHTML = '<span class="text-muted mr-auto">No cast in progress.</span>' +
+                            (canStartCasts ? '<a class="btn btn-sm btn-outline-danger" href="' + castStartUrl + '">Start cast</a>' : '');
+            card.peak = null;
+            return;
+        }
+        if (info.cast.peak != null) { card.peak = Math.max(card.peak || 0, info.cast.peak); }
+        if (tension != null) { card.peak = Math.max(card.peak || 0, tension); }
+        box.innerHTML = '<span class="mr-auto"><strong>Cast in progress</strong> since ' + esc(info.cast.start) +
+            (info.cast.deployment ? ' · ' + esc(info.cast.deployment) : '') +
+            (info.cast.operator ? ' · ' + esc(info.cast.operator) : '') +
+            ' · peak so far <strong>' + (card.peak == null ? '–' : fmt(card.peak, 0) + ' lbs') + '</strong></span>' +
+            (info.cast.end_url ? '<a class="btn btn-sm btn-danger" href="' + info.cast.end_url + '">End cast</a>' : '');
+    }
+
+    function update(info, full, loggerRunning) {
+        const card = cards[info.id];
+        if (!card) { return; }
+        const r = info.reading;
+        const tension = r ? r.tension : null;
+
+        card.field('wire').textContent = info.wire ? 'Tension member ' + info.wire : 'No tension member on this winch';
+        const limits = [];
+        if (info.alarm) { limits.push('Alarm ' + fmt(info.alarm, 0) + ' lbs'); }
+        if (info.swt) { limits.push('SWT ' + fmt(info.swt, 0) + ' lbs'); }
+        card.field('limits').textContent = limits.join(' · ');
+        if (full && info.trace) {
+            card.points = info.trace.tension.map(function (p) { return [toMs(p.date), p.value]; });
+        }
+
+        // Add the reading to the trace once per new reading time.
+        if (r && r.time !== card.lastTime) {
+            if (card.lastPayout != null) {
+                const change = r.payout - card.lastPayout;
+                card.direction = change > 0.05 ? '▼ paying out' : change < -0.05 ? '▲ hauling in' : 'stopped';
+            }
+            card.lastPayout = r.payout;
+            card.lastTime = r.time;
+            card.points.push([toMs(r.time), r.tension]);
+        }
+        const newest = card.points.length ? card.points[card.points.length - 1][0] : 0;
+        card.points = card.points.filter(function (p) { return p[0] >= newest - windowMs; });
+
+        const stale = !r || info.age_seconds > staleSeconds;
+        card.el.classList.toggle('stale', stale);
+        if (onlyCasting) {
+            // Casting: a cast open on it, or its wire out past the deploy payout (cast not started yet)
+            const casting = !!info.cast || (!stale && Math.abs(r.payout) > info.deploy_payout);
+            if (casting === card.el.hidden) {
+                card.el.hidden = !casting;
+                if (casting) { card.gauge.resize(); card.trace.resize(); }
+            }
+        }
+        const state = card.field('state');
+        if (!loggerRunning) {
+            state.className = 'badge badge-secondary ml-auto'; state.textContent = 'Logger not running';
+        } else if (!r) {
+            state.className = 'badge badge-secondary ml-auto'; state.textContent = 'No readings yet';
+        } else if (stale) {
+            state.className = 'badge badge-warning ml-auto'; state.textContent = 'No reading for ' + Math.round(info.age_seconds) + ' s';
+        } else {
+            state.className = 'badge badge-success ml-auto'; state.textContent = 'Live';
+        }
+
+        const banner = card.field('banner');
+        banner.className = 'live-banner';
+        banner.textContent = '';
+        if (!stale && tension != null && info.swt && tension > info.swt) {
+            banner.className = 'live-banner over';
+            banner.textContent = 'Over the safe working tension: ' + fmt(tension, 0) + ' lbs (SWT ' + fmt(info.swt, 0) + ')';
+        } else if (!stale && tension != null && info.alarm && tension > info.alarm) {
+            banner.className = 'live-banner alarm';
+            banner.textContent = 'Above the alarm setpoint: ' + fmt(tension, 0) + ' lbs (alarm ' + fmt(info.alarm, 0) + ')';
+        } else if (!stale && !info.wire && r && Math.abs(r.payout) > info.deploy_payout) {
+            // Wire is out, but no tension member is installed: its use would go unrecorded
+            banner.className = 'live-banner alarm';
+            banner.textContent = 'Paying out with no tension member installed on this winch: record the wire move.';
+        }
+
+        // A tile's value, its unit smaller beside it; '–' without one
+        function show(name, value, unit) {
+            var el = card.field(name);
+            el.textContent = value == null ? '–' : value;
+            if (value != null) {
+                var u = document.createElement('span');
+                u.className = 'live-unit';
+                u.textContent = unit;
+                el.appendChild(u);
+            }
+        }
+        show('payout', r ? fmt(r.payout, 1) : null, 'm');
+        show('speed', r ? fmt(Math.abs(r.speed), 1) : null, 'm/min');
+        card.field('direction').textContent = r ? card.direction : '';
+        show('mark', info.meter_mark == null ? null : fmt(info.meter_mark, 0), 'm');
+        card.field('age').textContent = info.age_seconds == null ? '–' : Math.max(0, Math.round(info.age_seconds)) + ' s ago';
+        card.field('time').textContent = r ? r.time.replace('T', ' ') : '';
+
+        card.gauge.setOption(gaugeOption(card, info, stale ? null : tension));
+        card.trace.setOption(traceOption(card, info), { notMerge: true });
+        updateCast(card, info, stale ? null : tension);
+    }
+
+    let busy = false, polls = 0;
+    function poll() {
+        if (busy) { return; }
+        busy = true;
+        const full = polls % 30 === 0;  // History, limits and the cast peak every 30 s.
+        polls += 1;
+        fetch(dataUrl + (full ? '?full=1' : ''), { headers: { 'Accept': 'application/json' } })
+            .then(function (response) { if (!response.ok) { throw new Error('HTTP ' + response.status); } return response.json(); })
+            .then(function (data) {
+                const alert = document.getElementById('logger-alert');
+                if (alert) { alert.style.display = data.logger_running ? 'none' : 'block'; }
+                data.winches.forEach(function (info) { update(info, full, data.logger_running); });
+                document.dispatchEvent(new CustomEvent('live:updated'));
+            })
+            .catch(function (error) {
+                if (full) { polls = 0; }  // Try the full load again next time.
+                console.warn('Live update failed:', error.message);
+            })
+            .finally(function () { busy = false; });
+    }
+    if (Object.keys(cards).length) {
+        poll();
+        setInterval(poll, 1000);
+    }
+});
+</script>

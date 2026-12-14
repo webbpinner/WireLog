@@ -728,14 +728,17 @@ def custom_logout(request):
     logout(request)  # Logs out the user
     return redirect('home')  # Redirects to the homepage
 
-# The home page is a public landing page; everything else requires a login.
+# The home page is a public landing page; everything else requires a login. While a cast is
+# happening, it shows that winch's live card (wwdb/includes/live_cards.html), logged in or not.
 @login_not_required
 def home(request):
-    template = loader.get_template('wwdb/home.html')
-    context = {
-        'template_name': 'home.html'
-        }
-    return HttpResponse(template.render(context, request))
+    return render(request, 'wwdb/home.html', {
+        'template_name': 'home.html',
+        'winches': live_winches(),
+        'stale_seconds': LIVE_STALE_SECONDS,
+        'trace_minutes': LIVE_TRACE_MINUTES,
+        'only_casting': True,
+    })
 
 """
 CASTS
@@ -2531,10 +2534,11 @@ def live_dashboard(request):
     })
 
 
+@login_not_required  # for the home page's live cards
 def live_data(request):
-    """JSON for the live dashboard: every dashboard winch's latest reading,
+    """JSON for the live dashboard and the home page: every dashboard winch's latest reading,
     how old it is, its tension member, safe working tension, alarm setpoint
-    and open cast. With ?full=1 (the page's first load and every so often)
+    and open cast (its End cast link only for a logged-in user). With ?full=1 (the page's first load and every so often)
     also the last LIVE_TRACE_MINUTES of stored readings and the open cast's
     peak so far."""
     status, _ = read_logger_status()
@@ -2570,8 +2574,9 @@ def live_data(request):
                 'start': cast.startdate.strftime('%Y-%m-%d %H:%M:%S'),
                 'deployment': str(cast.deploymenttype or ''),
                 'operator': str(cast.startoperator or ''),
-                'end_url': reverse('castend', args=[cast.pk]),
             }
+            if request.user.is_authenticated:
+                entry['cast']['end_url'] = reverse('castend', args=[cast.pk])
         if full:
             # Stored readings are on the winch display's clock, like the
             # live ones, so the window ends at the latest reading's time.
