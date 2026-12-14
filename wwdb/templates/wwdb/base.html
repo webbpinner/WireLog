@@ -52,8 +52,16 @@
          even if form.media below names it again. -->
     <link rel="stylesheet" href="{% static 'bootstrap_datepicker_plus/css/datepicker-widget.css' %}">
     <script>
-        // Every date picker opens from a click in its box, not only from the calendar icon.
+        // Every date picker opens from a click in its box, not only from the calendar icon:
+        // on focus, and on a click in a box that already has focus.
         window.dbdpOptions = { allowInputToggle: true };
+        document.addEventListener('click', function (e) {
+            const box = e.target.closest && e.target.closest('.dbdp');
+            if (box && e.target.matches('input') && window.jQuery) {
+                const picker = jQuery(box).data('DateTimePicker');
+                if (picker) { picker.show(); }
+            }
+        });
     </script>
     <script type="text/javascript" src="{% static 'bootstrap_datepicker_plus/js/datepicker-widget.js' %}"></script>
 
