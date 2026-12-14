@@ -93,7 +93,7 @@ One winch: its details, UDP streams and logging settings together
             {% if listening == 'none' %}
             <div class="card-body pt-0 d-flex flex-wrap align-items-center" style="gap: 12px">
                 <span class="mr-auto text-muted small">Add a UDP stream so the logger listens for this winch.</span>
-                {% if user.is_superuser %}<a class="btn btn-success btn-sm" href="{{ stream_add_url }}">Add stream</a>{% endif %}
+                {% if user.is_superuser %}{% with add_url=stream_add_url %}{% include "wwdb/includes/add_button.html" with label="Add stream" title="Add UDP stream" %}{% endwith %}{% endif %}
             </div>
             {% endif %}
             {% if user.is_superuser %}
@@ -172,8 +172,8 @@ One winch: its details, UDP streams and logging settings together
         <h2 class="h5 mb-0">Sheave train</h2>
         <span class="text-muted small">Each sheave and load-carrying roller from the winch to the water, for the RVSS checks</span>
         <span class="ml-auto d-flex" style="gap: 8px">
-            <a class="btn btn-success btn-sm" href="{{ sheave_assign_url }}">Assign sheave</a>
-            {% if user.is_superuser %}<a class="btn btn-outline-success btn-sm" href="{{ sheave_add_url }}">New sheave</a>{% endif %}
+            {% with add_url=sheave_assign_url %}{% include "wwdb/includes/add_button.html" with label="Assign sheave" title="Assign a sheave to "|add:winch.name %}{% endwith %}
+            {% if user.is_superuser %}{% with add_url=sheave_add_url %}{% include "wwdb/includes/add_button.html" with label="New sheave" title="New sheave on "|add:winch.name follow_redirect=True %}{% endwith %}{% endif %}
         </span>
     </div>
     <div class="card-body">
@@ -209,7 +209,8 @@ One winch: its details, UDP streams and logging settings together
                                         title="Swap with the sheave after it" aria-label="Swap {{ sheave }} with the sheave after it"
                                         {% if forloop.last %}disabled{% endif %}><i class="bi bi-arrow-down" aria-hidden="true"></i></button>
                             </form>
-                            <a class="btn btn-outline-secondary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;winch={{ winch.pk }}&amp;remove=1">Remove</a>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" data-form-url="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;winch={{ winch.pk }}&amp;remove=1"
+                                    data-title="Remove {{ sheave }}">Remove</button>
                         </td>
                     </tr>
                     {% empty %}

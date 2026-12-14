@@ -25,7 +25,7 @@ and edit and recalculate for admins.
         <a class="btn btn-outline-secondary btn-sm" href="{% url 'charts' %}?start_date={{ cast.format_startdate_url }}&amp;end_date={{ cast.format_enddate_url|default_if_none:'' }}&amp;winch={{ cast.winch.id|default_if_none:'' }}">Open in Winch plots</a>
         {% endif %}
         {% if user.is_superuser %}
-        <a class="btn btn-outline-primary btn-sm" href="{% url 'castedit' cast.pk %}">Edit</a>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast">Edit</button>
         <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'castdelete' cast.pk %}"
                 data-description="{% if cast.cast_id %}{{ cast.cast_id }} · {% endif %}{{ cast.startdate|date:'Y-m-d H:i'|default:'No start time' }}{% if cast.winch %} on {{ cast.winch }}{% endif %}">Delete</button>
         {% endif %}
@@ -42,7 +42,7 @@ and edit and recalculate for admins.
 {% with missing=cast.missing_details %}{% if missing %}
 <div class="alert alert-info d-flex flex-wrap align-items-center" role="status" style="gap: 12px">
     <span class="mr-auto">Winch Wench {% if cast.startoperator.is_automatic %}started{% else %}ended{% endif %} this cast from the payout. It still needs its {{ missing|join:", " }}.</span>
-    {% if user.is_superuser %}<a class="btn btn-primary btn-sm" href="{% url 'castedit' cast.pk %}">Fill them in</a>{% endif %}
+    {% if user.is_superuser %}<button type="button" class="btn btn-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast">Fill them in</button>{% endif %}
 </div>
 {% endif %}{% endwith %}
 

@@ -16,11 +16,15 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
     {% include "wwdb/includes/state_badge.html" %}
     <div class="ml-auto d-flex" style="gap: 8px">
         {% if not state.is_retired %}
-        <a class="btn btn-primary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}">Move onto a winch</a>
-        <a class="btn btn-outline-secondary btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;remove=1">{% if move.winch %}Remove{% else %}Change state{% endif %}</a>
-        <a class="btn btn-outline-danger btn-sm" href="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;retire=1">Retire</a>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}"
+                data-title="Move {{ sheave }} onto a winch"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Move onto a winch</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-form-url="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;remove=1"
+                data-title="{% if move.winch %}Remove{% else %}Change the state of{% endif %} {{ sheave }}"><i class="bi bi-box-arrow-left" aria-hidden="true"></i> {% if move.winch %}Remove{% else %}Change state{% endif %}</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" data-form-url="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;retire=1"
+                data-title="Retire {{ sheave }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Retire</button>
         {% endif %}
-        {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'sheave_edit' sheave.pk %}">Edit details</a>{% endif %}
+        {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'sheave_edit' sheave.pk %}"
+                data-title="Edit {{ sheave }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>{% endif %}
     </div>
 </div>
 

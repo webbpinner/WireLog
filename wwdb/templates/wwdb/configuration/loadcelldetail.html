@@ -17,11 +17,15 @@ installs and its calibrations.
     {% include "wwdb/includes/state_badge.html" %}
     <div class="ml-auto d-flex" style="gap: 8px">
         {% if not state.is_retired %}
-        <a class="btn btn-primary btn-sm" href="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}">Install or move</a>
-        <a class="btn btn-outline-secondary btn-sm" href="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;remove=1">{% if install.winch or install.sheave %}Take out{% else %}Change state{% endif %}</a>
-        <a class="btn btn-outline-danger btn-sm" href="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;retire=1">Retire</a>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}"
+                data-title="Install or move {{ cell }}"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Install or move</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;remove=1"
+                data-title="{% if install.winch or install.sheave %}Take out{% else %}Change the state of{% endif %} {{ cell }}"><i class="bi bi-box-arrow-left" aria-hidden="true"></i> {% if install.winch or install.sheave %}Take out{% else %}Change state{% endif %}</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;retire=1"
+                data-title="Retire {{ cell }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Retire</button>
         {% endif %}
-        {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'loadcell_edit' cell.pk %}">Edit details</a>{% endif %}
+        {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcell_edit' cell.pk %}"
+                data-title="Edit {{ cell }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>{% endif %}
     </div>
 </div>
 
