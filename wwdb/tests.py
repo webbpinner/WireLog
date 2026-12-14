@@ -519,7 +519,7 @@ class SiteSettingsTests(TestCase):
 class NavigationTests(TestCase):
     """Header sections follow how the app is used; each tab page loads."""
 
-    USER_SECTIONS = ['Casts', 'Cruises', 'Equipment', 'Maintenance', 'Reports', 'Setup']
+    USER_SECTIONS = ['Live', 'Casts', 'Cruises', 'Equipment', 'Maintenance', 'Reports', 'Setup']
 
     def setUp(self):
         self.admin = User.objects.create_superuser('admin', password='x')

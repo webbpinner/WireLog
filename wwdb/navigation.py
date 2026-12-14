@@ -5,7 +5,7 @@ link opens the first tab. To add a page to a section, add its URL name
 here. Sections are shown only to logged-in users, and a section marked
 admin_only only to administrators (its pages refuse others anyway).
 
-Sections follow how the app is used: what is logged every day (Casts),
+Sections follow how the app is used: the winches now (Live), what is logged every day (Casts),
 each cruise, the equipment, its maintenance, printed reports, what is set
 up before a cruise (Setup), and the services behind it all (System).
 """
@@ -14,10 +14,12 @@ from django.urls import NoReverseMatch, reverse
 
 # (key, title, admin_only, [(URL name, tab label), ...])
 SECTIONS = [
+    ('live', 'Live', False, [
+        ('live_dashboard', 'Live'),
+    ]),
     ('casts', 'Casts', False, [
         ('castreport', 'Casts'),
         ('charts', 'Winch plots'),
-        ('live_dashboard', 'Live'),
     ]),
     ('cruises', 'Cruises', False, [
         ('cruiseconfigurehome', 'Cruises'),

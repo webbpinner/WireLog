@@ -11,8 +11,15 @@ Needs ECharts (js/echarts.wirelog.min.js) in the page's head.
 <div class="card live-card mt-3" id="winch-{{ winch.id }}" data-winch="{{ winch.id }}"{% if only_casting %} hidden{% endif %}>
     <div class="card-header d-flex align-items-center flex-wrap">
         <h2 class="h5 mb-0 mr-3">{{ winch.name }}</h2>
-        <span class="text-muted small" data-field="wire"></span>
+        <span class="text-muted small live-full" data-field="wire"></span>
+        <span class="live-summary" data-field="summary"></span>
         <span class="badge ml-auto" data-field="state"></span>
+        {% if not only_casting %}
+        <button type="button" class="btn btn-sm btn-link text-secondary live-toggle ml-2 p-0" data-toggle-card
+                aria-expanded="true" title="Minimize" aria-label="Minimize {{ winch.name }}">
+            <i class="bi bi-chevron-up" aria-hidden="true"></i>
+        </button>
+        {% endif %}
     </div>
     <div class="live-banner" data-field="banner" role="alert"></div>
     <div class="card-body">
@@ -62,6 +69,13 @@ Needs ECharts (js/echarts.wirelog.min.js) in the page's head.
     .live-banner.over { display: block; background: #dc3545; color: #fff; }
     .live-banner.alarm { display: block; background: #ffc107; color: #212529; }
     .live-card.stale .live-gauge, .live-card.stale .live-value { opacity: .45; }
+    /* Minimized (Live page): the header, with the readings in brief, and any banner */
+    .live-summary { display: none; font-variant-numeric: tabular-nums; }
+    .live-card.minimized .live-summary { display: inline; }
+    .live-card.minimized .live-full, .live-card.minimized .card-body,
+    .live-card.minimized .card-footer { display: none !important; }
+    .live-toggle { font-size: 1.1rem; line-height: 1; }
+    .live-toggle:focus { box-shadow: none; }
 </style>
 
 <script>
@@ -90,6 +104,32 @@ document.addEventListener('DOMContentLoaded', function () {
         };
         cards[el.dataset.winch] = card;
     });
+    // Minimized cards, remembered by this browser (Live page only)
+    const minimizedKey = 'wirelog.live.minimized';
+    const minimized = new Set((function () {
+        try { return JSON.parse(localStorage.getItem(minimizedKey)) || []; } catch (e) { return []; }
+    })().map(String));
+    function setMinimized(card, on) {
+        card.el.classList.toggle('minimized', on);
+        const button = card.el.querySelector('[data-toggle-card]');
+        if (button) {
+            button.setAttribute('aria-expanded', on ? 'false' : 'true');
+            button.title = on ? 'Expand' : 'Minimize';
+            button.querySelector('i').className = 'bi ' + (on ? 'bi-chevron-down' : 'bi-chevron-up');
+        }
+        if (!on) { card.gauge.resize(); card.trace.resize(); }
+    }
+    if (!onlyCasting) {
+        Object.entries(cards).forEach(function ([id, card]) {
+            setMinimized(card, minimized.has(id));
+            card.el.querySelector('[data-toggle-card]').addEventListener('click', function () {
+                const on = !card.el.classList.contains('minimized');
+                if (on) { minimized.add(id); } else { minimized.delete(id); }
+                try { localStorage.setItem(minimizedKey, JSON.stringify([...minimized])); } catch (e) { /* not saved */ }
+                setMinimized(card, on);
+            });
+        });
+    }
     window.addEventListener('resize', function () {
         Object.values(cards).forEach(function (c) { c.gauge.resize(); c.trace.resize(); });
     });
@@ -239,6 +279,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 el.appendChild(u);
             }
         }
+        card.field('summary').textContent = r && !stale
+            ? fmt(tension, 0) + ' lbs · ' + fmt(r.payout, 1) + ' m' + (info.cast ? ' · cast in progress' : '')
+            : (info.cast ? 'Cast in progress' : '');
         show('payout', r ? fmt(r.payout, 1) : null, 'm');
         show('speed', r ? fmt(Math.abs(r.speed), 1) : null, 'm/min');
         card.field('direction').textContent = r ? card.direction : '';
