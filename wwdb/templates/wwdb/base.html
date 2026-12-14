@@ -51,6 +51,10 @@
          dialog loads into a page that has no form of its own. It loads once
          even if form.media below names it again. -->
     <link rel="stylesheet" href="{% static 'bootstrap_datepicker_plus/css/datepicker-widget.css' %}">
+    <script>
+        // Every date picker opens from a click in its box, not only from the calendar icon.
+        window.dbdpOptions = { allowInputToggle: true };
+    </script>
     <script type="text/javascript" src="{% static 'bootstrap_datepicker_plus/js/datepicker-widget.js' %}"></script>
 
     {{form.media}}
