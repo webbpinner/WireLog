@@ -15,7 +15,8 @@ to the end of November 2026), cruises in it, and casts with their logged reading
     maintenance  break tests, cutbacks and reterminations, calibrations with their readings,
                  lubrications (the trawl wire is left just overdue)
     cruises      ten, around Alaska
-    casts        CTDs, tow-yos, multicores, gravity cores, grabs, bongo nets and camera tows,
+    casts        CTDs, tow-yos, multicores, gravity cores, grabs, bongo nets and camera tows, one
+                 at a time whichever winch they're on,
                  named <cruise>_CTD###_<mmdd> (MC, GC, VVG, CAM for the others; bongo nets
                  unnamed), each with 1 Hz readings (payout, speed, tension) in winch_data, and its max
                  tension, payout and the rest worked out by end of cast as for a real cast
@@ -27,15 +28,15 @@ too). It won't seed twice: clean first.
     docker compose exec web python manage.py seed_demo            # about a minute
     docker compose exec web python manage.py seed_demo --clean
 
-To see the shared port live, feed it with a simulator per winch, each as its LCI-90's device
-ID (the ids are the seeded winches', from the winch pages; the hydro winch starts and ends its
-own casts as Winch Wench):
+To see the shared port live, feed it with the simulator: one for all three LCI-90s, each sent
+as its own device ID (the ids are the seeded winches', from the winch pages; the hydro winch
+starts and ends its own casts as Winch Wench). As on a ship, one wire is in the water at a time:
+the winches take turns, the others on deck meanwhile. The seeded history keeps that rule too.
 
-    for w in "<hydro id> 2 800" "<trawl id> 3 300" "<deep tow id> 4 500"; do set -- $w
-      docker compose run -d --rm --no-deps --name wirelog-sim-$2 web python -u manage.py \
-          simulate_winch --winch $1 --port 5001 --device-id $2 --depth $3 --rate 2
-    done
-    docker stop wirelog-sim-2 wirelog-sim-3 wirelog-sim-4
+    docker compose run -d --rm --no-deps --name wirelog-simulator web python -u manage.py \
+        simulate_winch --winch <hydro id>:800 --winch <trawl id>:300 --winch <deep tow id>:500 \
+        --rate 2 --idle 60 --auto-casts
+    docker stop wirelog-simulator
 """
 
 import json
@@ -488,15 +489,15 @@ class Seeder:
             # Deeper along the line where the region spans shelf to basin
             depth = dmin + (dmax - dmin) * (f ** 1.5 if dmax > 1000 else rng.random())
             plan.append([first + timedelta(seconds=int(t)), kind, depth, (lat, lon), station + 1])
-        # Space them out: a deployment can't start before the one before has finished.
-        busy_until = {}
+        # Space them out: one wire in the water at a time, whichever winch it's on ("two wires
+        # in the water is a knot"), so a deployment waits for the one before to be on deck.
+        # casts() holds them to it with each cast's real end; this keeps the plan close.
+        busy_until = None
         for item in plan:
-            key = DEPLOYMENT_TYPES[item[1]][1]
-            if busy_until.get(key) and item[0] < busy_until[key]:
-                item[0] = busy_until[key] + timedelta(minutes=rng.randint(20, 90))
+            if busy_until and item[0] < busy_until:
+                item[0] = busy_until + timedelta(minutes=rng.randint(20, 90))
             hours = item[2] / 25 / 60 + 1 + (5 if item[1] == 'Camera Tow' else 0)
-            busy_until[key] = item[0] + timedelta(hours=hours)
-        plan.sort(key=lambda p: p[0])
+            busy_until = item[0] + timedelta(hours=hours)
         return [p for p in plan if p[0].date() <= cruise.enddate]
 
     def winch_usable(self, key, day):
@@ -513,11 +514,18 @@ class Seeder:
                 kink = max((i for i, p in enumerate(plan) if p[1] == 'CTD Cast' and p[0] < datetime(2025, 8, 4)),
                            key=lambda i: plan[i][0])
                 plan[kink][2] = max(plan[kink][2], 1400)
+            on_deck = None  # when the last cast's package was back on deck
             for i, (start, kind, depth, position, station) in enumerate(plan):
+                if on_deck and start < on_deck:
+                    start = on_deck + timedelta(minutes=self.rng.randint(20, 60))
+                if start.date() > cruise.enddate:
+                    break
                 key = DEPLOYMENT_TYPES[kind][1]
                 if not self.winch_usable(key, start.date()):
                     continue
-                total += self.cast(conn, cruise, kind, key, start, depth, position, station, sea, i == kink)
+                readings, on_deck = self.cast(conn, cruise, kind, key, start, depth, position, station, sea,
+                                              i == kink)
+                total += readings
                 count += 1
             conn.commit()
             self.out(f'  {cruise.number}: {count} casts')
@@ -596,7 +604,7 @@ class Seeder:
         cast.get_active_safeworkingtension()
         cast.get_active_factorofsafety()
         cast.save()
-        return len(readings)
+        return len(readings), end
 
 
 # -- Readings
