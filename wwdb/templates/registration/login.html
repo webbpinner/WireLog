@@ -1,10 +1,26 @@
-﻿<!--template/login.html-->
+﻿<!--template/registration/login.html-->
 {% extends "wwdb/base.html" %}
+{% comment %}
+Log in (Django's LoginView): a card over the home page's photo, so it looks
+like it opened on the home page.
+{% endcomment %}
+{% block body_class %}home-backdrop{% endblock body_class %}
+{% block navbar_position %}fixed-top{% endblock navbar_position %}
 
 {% block content %}
-<h2>Log In</h2>
-<form method='post'>{% csrf_token %}
-    {{form.as_p}}
-    <button type='submit'>Log In</button>
-</form>
+<div class="card login-panel">
+    <div class="card-body p-4">
+        <h1 class="h5 text-center mb-3">Log in</h1>
+        {% include "wwdb/includes/form_errors.html" %}
+        <form method="post" action="{% url 'login' %}">{% csrf_token %}
+            {% include "wwdb/includes/field.html" with field=form.username nohelp=True %}
+            {% include "wwdb/includes/field.html" with field=form.password nohelp=True %}
+            <input type="hidden" name="next" value="{{ next }}">
+            <button type="submit" class="btn btn-primary btn-block mt-2">Log in</button>
+        </form>
+        <p class="small text-muted text-center mt-3 mb-0">
+            No account? Ask the ship's technician: accounts are made by an administrator.
+        </p>
+    </div>
+</div>
 {% endblock content %}

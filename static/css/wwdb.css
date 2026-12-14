@@ -340,3 +340,24 @@ table.dataTable tbody td.dataTables_empty {
 }
 .date-filter-form.compact { gap: 10px; }
 .date-filter-form.compact .date-filter-group .form-control { min-width: 0; width: 150px; }
+
+/* The home page's photo behind the whole page: the home page and Log in
+   (body_class in wwdb/base.html). No scrolling unless the page needs it. */
+body.home-backdrop {
+    overflow: hidden;
+    height: 100vh;
+    background-image: url("/static/img/home_background.jpg");
+    background-size: cover;
+    background-position: bottom right;
+    background-attachment: fixed;
+}
+
+/* Log in: a card over the home page's photo. */
+.login-panel {
+    max-width: 360px;
+    margin: 18vh auto 0;
+    background: rgba(255, 255, 255, .94);
+    border: 0;
+    border-radius: .5rem;
+    box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .3);
+}

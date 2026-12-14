@@ -58,8 +58,10 @@
 </head>
 
 
-<body class="d-flex flex-column min-vh-100">
-    <nav class="navbar {% if template_name == 'home.html' %}fixed-top{% else %}sticky-top{% endif %} navbar-expand-lg navbar-light bg-light site-header">
+{# body_class: e.g. home-backdrop, the home page's photo behind the page (home, log in) #}
+<body class="d-flex flex-column min-vh-100 {% block body_class %}{% endblock body_class %}">
+    {# navbar_position: fixed-top over a home-backdrop page, so the photo runs under the header #}
+    <nav class="navbar {% block navbar_position %}{% if template_name == 'home.html' %}fixed-top{% else %}sticky-top{% endif %}{% endblock navbar_position %} navbar-expand-lg navbar-light bg-light site-header">
 
         <!-- Logo -->
         <a class="navbar-brand" href="{% url 'home' %}">

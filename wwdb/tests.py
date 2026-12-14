@@ -129,6 +129,25 @@ class LoginRequiredTests(TestCase):
                     fetch_redirect_response=False,
                 )
 
+    def test_login_page_is_a_card_over_the_home_photo(self):
+        response = self.client.get(reverse('login') + '?next=/wwdb/live/')
+        self.assertContains(response, 'home-backdrop')
+        self.assertContains(response, 'navbar fixed-top')
+        self.assertContains(response, 'login-panel')
+        self.assertContains(response, 'name="next" value="/wwdb/live/"')
+        self.assertContains(response, 'class="form-control"', count=2)
+
+    def test_a_wrong_password_says_so(self):
+        response = self.client.post(reverse('login'), {'username': 'nobody', 'password': 'wrong'})
+        self.assertContains(response, 'alert-danger')
+        self.assertContains(response, 'is-invalid', count=0)
+
+    def test_logging_in_goes_on_to_next(self):
+        User.objects.create_user('user', password='x')
+        response = self.client.post(reverse('login'), {'username': 'user', 'password': 'x',
+                                                       'next': reverse('wirelist')})
+        self.assertRedirects(response, reverse('wirelist'), fetch_redirect_response=False)
+
     def test_there_is_no_signup_page(self):
         self.assertEqual(self.client.get('/accounts/signup/').status_code, 404)
 
