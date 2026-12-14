@@ -7,6 +7,7 @@ from .views import *
 
 urlpatterns = [
     path('home/', views.home, name='home'),
+    path('home/panels/', views.home_panels, name='home_panels'),
     path('accounts/logout/', views.custom_logout, name='logout'),
 
     #URLS related to cast reporting

@@ -83,6 +83,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.humanize',  # intcomma, on the home page's board
     'wwdb',
     'accounts',
     'bootstrap4',

@@ -3333,7 +3333,7 @@ class LiveDashboardTests(TestCase):
         self.assertContains(response, 'const onlyCasting = true;')
         self.assertContains(response, 'const canStartCasts = false;')
         self.assertContains(response, 'js/echarts.wirelog.min.js')
-        self.assertNotContains(response, 'No stream')
+        self.assertNotContains(response, '<h2 class="h5 mb-0 mr-3">No stream</h2>')  # no live card: no stream
 
     def test_live_page_shows_every_card(self):
         response = self.client.get(reverse('live_dashboard'))

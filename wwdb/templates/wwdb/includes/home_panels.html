@@ -1,0 +1,79 @@
+{% comment %}
+The home page's board (home_board.py) over the home page's photo: the cruise in one line, then
+the latest casts beside what needs attention. The home page reloads it every minute from
+views.home_panels.
+{% endcomment %}
+{% load humanize %}
+
+{# The cruise, in one line: what changes is the day and the casts #}
+{% with p=cruise_panel %}
+<div class="card board-card board-cruise mb-3">
+    <div class="card-body py-2 d-flex align-items-baseline flex-wrap">
+        {% if p.cruise %}
+        <strong class="h5 mb-0 mr-2">{{ p.cruise.number }}</strong>
+        {% if p.cruise.name %}<span class="mr-2">{{ p.cruise.name }}</span>{% endif %}
+        <span class="board-sep">·</span><strong class="mr-2">Day {{ p.day }} of {{ p.days }}</strong>
+        <span class="board-sep">·</span><span><strong>{{ p.total }} cast{{ p.total|pluralize }}</strong>{% if p.by_winch %}
+            ({% for name, n in p.by_winch %}{{ name|cut:" Winch" }} {{ n }}{% if not forloop.last %} · {% endif %}{% endfor %}){% endif %}</span>
+        {% else %}
+        <strong class="h5 mb-0 mr-2">No cruise underway</strong>
+        {% if p.last %}<span class="board-sep">·</span><span class="mr-2">last: {{ p.last.number }}, ended {{ p.last.enddate|date:'M j' }}</span>{% endif %}
+        {% if p.next %}<span class="board-sep">·</span><span>next: {{ p.next.number }}, starts {{ p.next.startdate|date:'M j' }}</span>{% endif %}
+        {% endif %}
+    </div>
+</div>
+{% endwith %}
+
+<div class="row">
+    <div class="col-lg-7">
+        {# The latest casts #}
+        <div class="card board-card mb-3">
+            <div class="card-body">
+                <div class="board-label">Latest casts{% if cruise_panel.cruise %} this cruise{% endif %}</div>
+                {% if recent_casts %}
+                <table class="table table-sm board-table mb-0">
+                    <thead><tr>
+                        <th>Started</th><th>Cast</th><th>Winch</th>
+                        <th class="text-right">Max tension</th><th class="text-right">Max payout</th>
+                    </tr></thead>
+                    <tbody>
+                    {% for cast in recent_casts %}
+                    <tr>
+                        <td class="text-nowrap">{{ cast.startdate|date:'M j H:i' }}</td>
+                        <td>{{ cast.cast_id|default:cast.deploymenttype|default:'–' }}{% if cast.flagforreview %}
+                            <span class="badge badge-warning" title="Flagged for review">Flagged</span>{% endif %}</td>
+                        <td>{{ cast.winch|default:"–" }}</td>
+                        <td class="text-right text-nowrap">{% if cast.maxtension is not None %}{{ cast.maxtension|intcomma }} lbs{% else %}–{% endif %}</td>
+                        <td class="text-right text-nowrap">{% if cast.maxpayout is not None %}{{ cast.maxpayout|intcomma }} m{% else %}–{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                <div class="text-muted">No casts {% if cruise_panel.cruise %}yet this cruise{% else %}logged yet{% endif %}.</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        {# What needs attention #}
+        <div class="card board-card mb-3">
+            <div class="card-body">
+                <div class="board-label">Needs attention</div>
+                {% if attention %}
+                <ul class="board-attention">
+                    {% for item in attention|slice:":10" %}
+                    <li class="board-{{ item.level }}">{% if item.url %}<a href="{{ item.url }}">{{ item.text }}</a>{% else %}{{ item.text }}{% endif %}</li>
+                    {% endfor %}
+                </ul>
+                {% if attention|length > 10 %}<div class="small text-muted">and {{ attention|length|add:"-10" }} more</div>{% endif %}
+                {% else %}
+                <div class="board-ok"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> All caught up</div>
+                {% endif %}
+            </div>
+        </div>
+
+    </div>
+</div>
+<div class="board-updated">Updated {{ board_time|date:'H:i' }}</div>

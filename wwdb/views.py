@@ -728,8 +728,11 @@ def custom_logout(request):
     logout(request)  # Logs out the user
     return redirect('home')  # Redirects to the homepage
 
-# The home page is a public landing page; everything else requires a login. While a cast is
-# happening, it shows that winch's live card (wwdb/includes/live_cards.html), logged in or not.
+# The home page is a public landing page; everything else requires a login. It may run all day
+# on a monitor in a common area: while a cast is happening, that winch's live card
+# (wwdb/includes/live_cards.html), and always the board (home_board.py): the cruise, the
+# winches, the latest casts and what needs attention, refreshed every minute (home_panels).
+# ?display=1: for that monitor, no header or footer and bigger type.
 @login_not_required
 def home(request):
     return render(request, 'wwdb/home.html', {
@@ -738,7 +741,22 @@ def home(request):
         'stale_seconds': LIVE_STALE_SECONDS,
         'trace_minutes': LIVE_TRACE_MINUTES,
         'only_casting': True,
+        'display': request.GET.get('display') == '1',
+        **home_board_context(request),
     })
+
+
+@login_not_required
+def home_panels(request):
+    """The home page's board on its own, for its refresh every minute."""
+    return render(request, 'wwdb/includes/home_panels.html', home_board_context(request))
+
+
+def home_board_context(request):
+    from context_processors import service_health_context
+    from wwdb import home_board
+    status, _ = read_logger_status()
+    return home_board.board(service_health_context(request)['inactive_services'], logger_is_fresh(status))
 
 """
 CASTS
