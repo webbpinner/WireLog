@@ -4,7 +4,7 @@ services:
   web:
     image: wire-logger-web:prod
     build: .
-    command: gunicorn --bind 0.0.0.0:8000 wwdb_proj.wsgi:application
+    command: gunicorn --bind 0.0.0.0:8000 --worker-class gthread --threads 8 wwdb_proj.wsgi:application
     ports:
       # WIRELOG_WEB_ADDRESS and WIRELOG_WEB_PORT in .env (default: this machine only, port 8001)
       - "${WIRELOG_WEB_ADDRESS:-127.0.0.1}:${WIRELOG_WEB_PORT:-8001}:8000"

@@ -5,7 +5,7 @@ services:
   web:
     image: wire-logger-web:dev
     build: .
-    command: sh -c "python manage.py collectstatic --noinput && python manage.py migrate --noinput && exec gunicorn --bind 0.0.0.0:8000 wwdb_proj.wsgi:application"
+    command: sh -c "python manage.py collectstatic --noinput && python manage.py migrate --noinput && exec gunicorn --bind 0.0.0.0:8000 --worker-class gthread --threads 8 wwdb_proj.wsgi:application"
     ports:
       # WIRELOG_WEB_ADDRESS and WIRELOG_WEB_PORT in .env (default: every address, port 8001)
       - "${WIRELOG_WEB_ADDRESS:-0.0.0.0}:${WIRELOG_WEB_PORT:-8001}:8000"

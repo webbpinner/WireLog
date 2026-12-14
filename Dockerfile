@@ -15,5 +15,5 @@ RUN DJANGO_SECRET_KEY="build-only-placeholder-not-used-at-runtime" python manage
 
 EXPOSE 8000
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "wwdb_proj.wsgi:application"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--worker-class", "gthread", "--threads", "8", "wwdb_proj.wsgi:application"]
 
