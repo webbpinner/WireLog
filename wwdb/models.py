@@ -1069,15 +1069,26 @@ class Winch(models.Model):
         cells = self.load_cells_on(when)
         return cells[0] if cells else None
 
-    def measuring_point(self, when=None):
-        """Where this winch's tension is measured on `when`, in words, or None."""
+    def measuring(self, when=None):
+        """(load cell, the sheave it's in or None, that sheave's position) measuring this
+        winch's tension on `when`, or None without one: for pages that link them."""
         cell = self.load_cell_on(when)
         if cell is None:
             return None
         install = cell.install_on(when)
         if install.sheave_id:
             move = SheaveMove.previous_for(install.sheave, when)
-            return f'{cell}, in sheave {install.sheave} (position {move.position})'
+            return cell, install.sheave, move.position
+        return cell, None, None
+
+    def measuring_point(self, when=None):
+        """Where this winch's tension is measured on `when`, in words, or None."""
+        found = self.measuring(when)
+        if found is None:
+            return None
+        cell, sheave, position = found
+        if sheave is not None:
+            return f'{cell}, in sheave {sheave} (position {position})'
         return f'{cell}, in the winch'
 
     def calibrations_on(self, when=None):

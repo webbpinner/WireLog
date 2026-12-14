@@ -1007,8 +1007,13 @@ def castdetail(request, pk):
     return render(request, "wwdb/casts/castdetail.html", {
         'cast': cast,
         # Where tension was measured on the cast's day (#26)
-        'measuring_point': cast.winch.measuring_point(cast.startdate.date() if cast.startdate else None)
+        'measuring': cast.winch.measuring(cast.startdate.date() if cast.startdate else None)
                            if cast.winch else None,
+        # The calibration in force and the sheaves rigged on the cast's day
+        'calibration': (cast.winch.calibrations_on(cast.startdate.date() if cast.startdate else None)
+                        .filter(date__isnull=False).order_by('date', 'id').last() if cast.winch else None),
+        'sheaves': cast.winch.sheave_train(cast.startdate.date() if cast.startdate else None)
+                   if cast.winch else [],
         'chart': chart,
         'chart_data': {
             'tension': chart['series']['tension'], 'payout': chart['series']['payout'],

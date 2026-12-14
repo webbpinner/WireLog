@@ -26,7 +26,8 @@ and edit and recalculate for admins.
         {% endif %}
         {% if user.is_superuser %}
         <a class="btn btn-outline-primary btn-sm" href="{% url 'castedit' cast.pk %}">Edit</a>
-        <a class="btn btn-outline-danger btn-sm" href="{% url 'castdelete' cast.pk %}">Delete</a>
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'castdelete' cast.pk %}"
+                data-description="{% if cast.cast_id %}{{ cast.cast_id }} · {% endif %}{{ cast.startdate|date:'Y-m-d H:i'|default:'No start time' }}{% if cast.winch %} on {{ cast.winch }}{% endif %}">Delete</button>
         {% endif %}
     </div>
 </div>
@@ -76,7 +77,9 @@ and edit and recalculate for admins.
             <tr><th scope="row">Duration</th><td>{% if cast.duration is not None %}{{ cast.duration }} min{% endif %}</td></tr>
             <tr><th scope="row">Winch</th><td>{% if cast.winch %}<a href="{% url 'winchdetail' cast.winch.pk %}">{{ cast.winch }}</a>{% endif %}</td></tr>
             <tr><th scope="row">Tension member</th><td>{% if cast.wire %}<a href="{% url 'wiredetail' cast.wire.pk %}">{{ cast.wire }}</a>{% endif %}</td></tr>
-            <tr><th scope="row">Tension measured by</th><td>{{ measuring_point|capfirst|default:"–" }}</td></tr>
+            <tr><th scope="row">Tension measured by</th><td>{% if measuring %}{% with cell=measuring.0 sheave=measuring.1 %}<a href="{% url 'loadcelldetail' cell.pk %}">{{ cell }}</a>{% if sheave %}, in sheave <a href="{% url 'sheavedetail' sheave.pk %}">{{ sheave }}</a> (position {{ measuring.2 }}){% else %}, in the winch{% endif %}{% endwith %}{% else %}–{% endif %}</td></tr>
+            <tr><th scope="row">Calibration</th><td>{% if calibration %}<a href="{% url 'calibrationdetail' calibration.pk %}">{{ calibration.date|date:"Y-m-d" }}</a>{% if calibration.alarmsetpoint %} <span class="text-muted">(alarm {{ calibration.alarmsetpoint }} lbs)</span>{% endif %}{% else %}–{% endif %}</td></tr>
+            <tr><th scope="row">Sheave train</th><td>{% for sheave in sheaves %}{{ sheave.position }}. <a href="{% url 'sheavedetail' sheave.pk %}">{{ sheave }}</a>{% if not forloop.last %} → {% endif %}{% empty %}–{% endfor %}</td></tr>
             <tr><th scope="row">Wet and dry end tags</th><td>{{ cast.wetendtag|default_if_none:"–" }} / {{ cast.dryendtag|default_if_none:"–" }}</td></tr>
             <tr><th scope="row">Wire length</th><td>{% if cast.wirelength is not None %}{{ cast.wirelength }} m{% endif %}</td></tr>
             <tr><th scope="row">Wire rinse</th><td>{{ cast.wirerinse|yesno:"Yes,No,–" }}</td></tr>
@@ -125,4 +128,5 @@ document.addEventListener('DOMContentLoaded', function () {
     window.addEventListener('resize', function () { chart.resize(); });
 });
 </script>
+{% include "wwdb/includes/delete_modal.html" with message="Delete this cast? The winch's logged readings are kept: only the cast record goes." admin_message="You must be logged in as an admin to delete this cast." %}
 {% endblock content %}
