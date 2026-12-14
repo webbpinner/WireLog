@@ -25,6 +25,7 @@ from reportlab.lib.units import inch, mm
 from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import Table, TableStyle, Paragraph
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+import copy
 import io
 import csv
 import zipfile
@@ -50,7 +51,7 @@ from django.http import HttpResponseForbidden
 from django.views.decorators.http import require_http_methods, require_POST
 
 from django.contrib.auth.mixins import UserPassesTestMixin
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 
 
 def admin_required(view):
@@ -787,25 +788,102 @@ def caststart(request):
 
 
 def caststartend(request):
-    """Add past cast: max tension and payout are worked out from the
-    logged data. ?startdate=, ?enddate= and ?winch= fill the form in (a
-    deployment the RVSS checks found that has no cast)."""
+    """Add past cast: max tension and payout as entered, or worked out from the logged data
+    (save_cast_figures). ?startdate=, ?enddate= and ?winch= fill the form in (a deployment
+    the RVSS checks found that has no cast)."""
     initial = {name: request.GET[name] for name in ('startdate', 'enddate', 'winch') if request.GET.get(name)}
     form = StartEndCastForm(request.POST or None, initial=initial)
     if request.method == "POST":
         if form.is_valid():
-            cast = form.save()
-            cast.get_active_wire()
-            cast.endcastcal()
-            cast.get_active_length()
-            cast.get_active_safeworkingtension()
-            cast.get_active_factorofsafety()
-            cast.get_cast_duration()
-            cast.save()
+            cast = form.save(commit=False)
+            save_cast_figures(request, cast, form)
             warn_duplicate_cast_id(request, cast)
             return redirect('castreport')
         logger.debug("Cast form errors: %s", form.errors.as_json())
     return render(request, "wwdb/casts/caststartend.html", {'form': form})
+
+
+# What end of cast works out from the logged readings, beside max tension and payout: they
+# hold only for a max tension that came from those readings.
+PEAK_FIELDS = ('payoutmaxtension', 'timemaxtension', 'metermaxtension')
+
+
+def calculated_figures(cast):
+    """A copy of the cast with its max tension, payout and the rest worked out from the
+    logged data for its winch and times, or None when there are none (or they can't be
+    read). Nothing is saved."""
+    fresh = copy.copy(cast)
+    fresh.get_active_wire()
+    fresh.maxtension = fresh.maxpayout = None
+    for name in PEAK_FIELDS:
+        setattr(fresh, name, None)
+    if not (fresh.winch_id and fresh.startdate and fresh.enddate) or not fresh.endcastcal():
+        return None
+    return fresh if fresh.maxtension is not None else None
+
+
+def same_figure(a, b):
+    return a is not None and b is not None and round(float(a)) == round(float(b))
+
+
+def save_cast_figures(request, cast, form):
+    """Save a cast from Add past cast or Edit cast, its max tension and payout as the form
+    left them:
+      - untouched, with its winch and times too: as they were (editing the notes changes
+        no figures);
+      - blank, or untouched while the winch or times changed: worked out from the logged data;
+      - typed in: kept. When they're what the logged data gives (the calculator's), so is the
+        time, payout and meter mark at max tension; otherwise those are blanked, as unknown.
+    The tension member, its length and SWT, the factor of safety and the duration are worked
+    out every time."""
+    changed = set(form.changed_data)
+    figures_typed = bool({'maxtension', 'maxpayout'} & changed) and (
+        cast.maxtension is not None or cast.maxpayout is not None)
+    times_changed = not cast.pk or bool({'winch', 'startdate', 'enddate'} & changed)
+    with transaction.atomic():
+        cast.get_active_wire()
+        cast.wetendtag, cast.dryendtag = cast.tags_in_force()  # with or without logged data
+        if figures_typed or times_changed or cast.maxtension is None:
+            fresh = calculated_figures(cast)
+            if figures_typed:
+                match = (fresh is not None and same_figure(cast.maxtension, fresh.maxtension)
+                         and same_figure(cast.maxpayout, fresh.maxpayout))
+                for name in PEAK_FIELDS:
+                    setattr(cast, name, getattr(fresh, name) if match else None)
+            elif fresh is not None:
+                for name in ('maxtension', 'maxpayout') + PEAK_FIELDS:
+                    setattr(cast, name, getattr(fresh, name))
+            elif cast.enddate:
+                messages.warning(request, 'No logged readings were found for this winch between the '
+                                          'start and end, so max tension and payout are blank.')
+        cast.get_cast_duration()
+        cast.get_active_length()
+        cast.get_active_safeworkingtension()
+        cast.get_active_factorofsafety()
+        cast.save()
+
+
+def cast_figures(request):
+    """The calculator button on the cast forms (static/js/cast-calculator.js): max tension
+    and payout from the logged data for ?winch=, ?startdate= and ?enddate=, as the form has
+    them, before saving. JSON: {maxtension, maxpayout} or {error}."""
+    form_fields = EditCastForm.base_fields
+    try:
+        start = form_fields['startdate'].clean(request.GET.get('startdate', ''))
+        end = form_fields['enddate'].clean(request.GET.get('enddate', ''))
+    except ValidationError:
+        return JsonResponse({'error': 'Enter the start and end times first.'})
+    winch = Winch.objects.filter(pk=request.GET.get('winch') or 0).first() \
+        if (request.GET.get('winch') or '').isdigit() else None
+    if winch is None or start is None or end is None:
+        return JsonResponse({'error': 'Choose the winch and enter the start and end times first.'})
+    if end < start:
+        return JsonResponse({'error': 'The end must be after the start.'})
+    fresh = calculated_figures(Cast(winch=winch, startdate=start, enddate=end))
+    if fresh is None:
+        return JsonResponse({'error': f'No logged readings for {winch} between those times.'})
+    return JsonResponse({'maxtension': round(float(fresh.maxtension)),
+                         'maxpayout': round(float(fresh.maxpayout))})
 
 
 def cast_end(request):
@@ -840,43 +918,29 @@ def castend(request, id):
 
 @admin_required
 def castedit(request, id):
+    """Edit cast: max tension and payout as for Add past cast (save_cast_figures). Back to
+    the cast's page."""
     cast = get_object_or_404(Cast, id=id)
     form = EditCastForm(request.POST or None, instance=cast)
     if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            cast = form.save(commit=False)
-            cast.get_active_wire()
-            cast.endcastcal()
-            cast.get_cast_duration()
-            cast.save()
+        cast = form.save(commit=False)
+        save_cast_figures(request, cast, form)
         warn_duplicate_cast_id(request, cast)
-        return redirect('castreport')
+        return redirect('castdetail', pk=cast.pk)
     return render(request, "wwdb/casts/castedit.html", {"form": form, "cast": cast})
 
 
+# Where entering a cast by hand and recalculating were: Add past cast and Edit cast do both.
 def castmanualenter(request):
-    """Add cast without calculation: nothing is worked out."""
-    form = ManualCastForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        cast = form.save(commit=False)
-        cast.get_active_wire()
-        cast.save()
-        warn_duplicate_cast_id(request, cast)
-        return redirect('castdetail', pk=cast.pk)
-    return render(request, "wwdb/casts/castmanualenter.html", {'form': form})
+    return redirect('caststartend')
 
 
-@admin_required
 def castmanualedit(request, id):
-    cast = get_object_or_404(Cast, id=id)
-    form = ManualCastForm(request.POST or None, instance=cast)
-    if request.method == 'POST' and form.is_valid():
-        cast = form.save(commit=False)
-        cast.get_active_wire()
-        cast.save()
-        warn_duplicate_cast_id(request, cast)
-        return redirect('castreport')
-    return render(request, "wwdb/casts/castmanualedit.html", {"form": form, "cast": cast})
+    return redirect('castedit', id=id)
+
+
+def castrecalculate(request, pk):
+    return redirect('castedit', id=pk)
 
 
 # Points drawn on a cast's chart.
@@ -957,54 +1021,6 @@ def castdetail(request, pk):
 
 
 # What Recalculate from logged data works out again: (field, label).
-RECALCULATED_FIELDS = [
-    ('wire', 'Tension member'),
-    ('maxtension', 'Max tension (lbs)'),
-    ('timemaxtension', 'Time of max tension'),
-    ('maxpayout', 'Max payout (m)'),
-    ('payoutmaxtension', 'Payout at max tension (m)'),
-    ('metermaxtension', 'Meter mark at max tension'),
-    ('wetendtag', 'Wet end tag'),
-    ('dryendtag', 'Dry end tag'),
-    ('wirelength', 'Wire length (m)'),
-    ('factorofsafety', 'Factor of safety'),
-    ('safeworkingtension', 'Safe working tension (lbs)'),
-    ('duration', 'Duration (min)'),
-]
-
-
-def recalculated(cast):
-    """(the cast with its figures worked out again from the logged data,
-    whether the logged data could be read). Nothing is saved."""
-    fresh = Cast.objects.get(pk=cast.pk)
-    fresh.get_active_wire()
-    read = fresh.endcastcal()
-    fresh.get_cast_duration()
-    fresh.get_active_length()
-    fresh.get_active_safeworkingtension()
-    fresh.get_active_factorofsafety()
-    return fresh, read
-
-
-@admin_required
-def castrecalculate(request, pk):
-    """Recalculate a cast from the logged data: shows the old and new
-    figures, and saves the new ones when confirmed."""
-    cast = get_object_or_404(Cast, pk=pk)
-    fresh, read = recalculated(cast)
-    if request.method == 'POST' and read:
-        fresh.save()
-        messages.success(request, 'The cast was recalculated from the logged data.')
-        return redirect('castdetail', pk=cast.pk)
-    rows = []
-    for name, label in RECALCULATED_FIELDS:
-        old, new = getattr(cast, name), getattr(fresh, name)
-        rows.append({'label': label, 'old': old, 'new': new, 'changed': old != new})
-    return render(request, 'wwdb/casts/castrecalculate.html', {
-        'cast': cast, 'rows': rows, 'read': read,
-        'changed': any(row['changed'] for row in rows),
-    })
-
 class CastDelete(AdminRequiredMixin, DeleteView):
     model = Cast
     template_name="wwdb/casts/castdelete.html"
@@ -1067,15 +1083,16 @@ def back_to_casts(request, message):
 
 def unols_report_file(request):
     """The UNOLS tension member wire log for the Casts page's filters, as
-    ?format=csv (the default) or pdf."""
+    ?format=csv (the default) or pdf: one per tension member the casts are on (several
+    in one PDF, or a zip of CSVs)."""
     _, casts = reports.filter_casts(request.GET)
     try:
-        report = reports.unols_report(casts)
+        unols = reports.unols_reports(casts)
     except reports.ReportError as error:
         return back_to_casts(request, str(error))
     if request.GET.get('format') == 'pdf':
-        return report_files.unols_pdf(report)
-    return report_files.unols_csv(report)
+        return report_files.unols_reports_pdf(unols)
+    return report_files.unols_reports_csv(unols)
 
 
 def cast_table_file(request):

@@ -25,7 +25,7 @@ from reportlab.lib.pagesizes import landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import (
-    Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+    Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
 from django.conf import settings
@@ -255,6 +255,39 @@ def unols_story(report):
 def unols_pdf(report):
     return attachment(pdf_bytes('UNOLS tension member report', unols_story(report)),
                       f'{report.filename}.pdf', 'application/pdf')
+
+
+def unols_files_name(reports):
+    first = min(r.first for r in reports)
+    last = max(r.last for r in reports)
+    return f'UNOLS-{len(reports)}-tension-members-{first:%Y%m%d}-{last:%Y%m%d}'
+
+
+def unols_reports_pdf(reports):
+    """One PDF: the report for each tension member, each starting a new page."""
+    if len(reports) == 1:
+        return unols_pdf(reports[0])
+
+    def story(lay, scratch):
+        parts = []
+        for i, report in enumerate(reports):
+            if i:
+                parts.append(PageBreak())
+            parts += unols_story(report)(lay, scratch)
+        return parts
+    return attachment(pdf_bytes('UNOLS tension member reports', story),
+                      f'{unols_files_name(reports)}.pdf', 'application/pdf')
+
+
+def unols_reports_csv(reports):
+    """The report's CSV; for several tension members, a zip of one CSV each."""
+    if len(reports) == 1:
+        return unols_csv(reports[0])
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for report in reports:
+            archive.writestr(f'{report.filename}.csv', unols_csv_text(report))
+    return attachment(buffer.getvalue(), f'{unols_files_name(reports)}.zip', 'application/zip')
 
 
 def tension_figure(lay, winch, height=2.6 * inch):

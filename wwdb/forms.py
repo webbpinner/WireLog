@@ -251,13 +251,15 @@ class EndCastForm(CastForm):
 
 
 class StartEndCastForm(CastForm):
-    """A past cast: max tension and payout are worked out from the logged
-    data (views.caststartend)."""
+    """Add past cast. Max tension and payout: left blank, worked out from the logged data on
+    saving; the calculator button beside them fills them in from it first (views.cast_figures,
+    static/js/cast-calculator.js); or typed in by hand (views.save_cast_figures)."""
 
     class Meta:
         model = Cast
         fields = ['cast_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
-                  'deploymenttype', 'winch', 'wirerinse', 'flagforreview', 'notes']
+                  'deploymenttype', 'winch', 'maxtension', 'maxpayout',
+                  'wirerinse', 'flagforreview', 'notes']
         widgets = CAST_WIDGETS
         labels = CAST_LABELS
 
@@ -267,20 +269,9 @@ class StartEndCastForm(CastForm):
             self.fields[name].required = True
 
 
-class ManualCastForm(StartEndCastForm):
-    """A cast with its max tension and payout entered by hand: nothing else is
-    worked out, but its tension member is the one on its winch on its start date
-    (views.castmanualenter), as for every cast."""
-
-    class Meta(StartEndCastForm.Meta):
-        fields = ['cast_id', 'startdate', 'startoperator', 'enddate', 'endoperator',
-                  'deploymenttype', 'winch', 'maxtension', 'maxpayout',
-                  'wirerinse', 'flagforreview', 'notes']
-
-
 class EditCastForm(StartEndCastForm):
-    """Edit cast: the cast's wire, length and duration are worked out again
-    (views.castedit). The end can stay blank: the cast may not have ended."""
+    """Edit cast (views.castedit), as Add past cast. The end can stay blank: the cast may
+    not have ended."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -769,23 +760,14 @@ class CastFilterForm(forms.Form):
         widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Any cast ID'}))
     winch = forms.ModelChoiceField(queryset=Winch.objects.all(), empty_label='All winches', required=False,
                                    widget=forms.Select(attrs={'class': 'form-control'}))
-    wire = forms.ModelChoiceField(queryset=Wire.objects.all(), empty_label='All tension members', required=False,
-                                  label='Tension member', widget=forms.Select(attrs={'class': 'form-control'}))
     deploymenttype = forms.ModelChoiceField(queryset=DeploymentType.objects.all(), empty_label='All deployments',
                                             required=False, label='Deployment',
                                             widget=forms.Select(attrs={'class': 'form-control'}))
-    operator = forms.ModelChoiceField(queryset=WinchOperator.objects.all(), empty_label='All operators', required=False,
-                                      widget=forms.Select(attrs={'class': 'form-control'}))
     startdate = forms.DateTimeField(required=False, label='From',
                                     widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}))
     enddate = forms.DateTimeField(required=False, label='Through',
                                   widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}))
 
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        # Every tension member, retired ones too: this searches history.
-        self.fields['wire'].label_from_instance = wire_label
 
 class OptionDataSelect(forms.Select):
     """A dropdown whose options carry data-* attributes for a page script:

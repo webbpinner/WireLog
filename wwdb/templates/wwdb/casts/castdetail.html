@@ -26,7 +26,7 @@ and edit and recalculate for admins.
         {% endif %}
         {% if user.is_superuser %}
         <a class="btn btn-outline-primary btn-sm" href="{% url 'castedit' cast.pk %}">Edit</a>
-        {% if not cast.is_open %}<a class="btn btn-outline-primary btn-sm" href="{% url 'castrecalculate' cast.pk %}">Recalculate from logged data</a>{% endif %}
+        <a class="btn btn-outline-danger btn-sm" href="{% url 'castdelete' cast.pk %}">Delete</a>
         {% endif %}
     </div>
 </div>

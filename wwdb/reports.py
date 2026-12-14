@@ -61,10 +61,6 @@ def filter_casts(data):
             day_after = datetime.combine(values['enddate'].date(), dt_time.min) + timedelta(days=1)
             casts = casts.filter(Q(enddate__lt=day_after)
                                  | Q(enddate__isnull=True, startdate__lt=day_after))
-        if values.get('wire'):
-            casts = casts.filter(wire=values['wire'])
-        if values.get('operator'):
-            casts = casts.filter(Q(startoperator=values['operator']) | Q(endoperator=values['operator']))
     return form, casts.order_by('-startdate', '-id')
 
 
@@ -257,6 +253,32 @@ class UnolsReport:
     def filename(self):
         name = ''.join(ch if ch.isalnum() or ch in '-_' else '-' for ch in str(self.wire))
         return f'UNOLS-{name}-{self.first:%Y%m%d}-{self.last:%Y%m%d}'
+
+
+def plural_casts(n):
+    return f"{n} cast{'' if n == 1 else 's'}"
+
+
+def unols_reports(casts):
+    """A UNOLS report for each tension member the casts are on, the earliest first: the Casts
+    page's download, whatever its filters (a UNOLS report covers one tension member). Raises
+    ReportError with no casts, or when any has no tension member: it would be missing from
+    every report."""
+    casts = list(casts)
+    if not casts:
+        raise ReportError('No casts to report. Clear the filters and try again.')
+    missing = sum(1 for cast in casts if cast.wire is None)
+    if missing:
+        them = 'it' if missing == 1 else 'them'
+        raise ReportError(
+            f"{plural_casts(missing)} here {'has' if missing == 1 else 'have'} no tension member, so a UNOLS "
+            f'report would leave {them} out. Give {them} one (Maintenance › Record checks lists them), '
+            'or narrow the filters.')
+    by_wire = {}
+    for cast in casts:
+        by_wire.setdefault(cast.wire, []).append(cast)
+    return sorted((unols_report(wire_casts) for wire_casts in by_wire.values()),
+                  key=lambda report: (report.first, str(report.wire)))
 
 
 def unols_report(casts):

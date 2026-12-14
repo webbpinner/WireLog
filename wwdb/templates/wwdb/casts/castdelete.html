@@ -1,12 +1,22 @@
 ﻿<!--templates/castdelete.html-->
 {% extends "wwdb/base.html" %}
+{% comment %}
+Delete a cast (views.CastDelete), from the cast's page. Its logged readings are kept.
+{% endcomment %}
 
 {% block content %}
-<h1>Delete Cast</h1>
-<form action="" method="post">
-    {% csrf_token %}
-    <p>Are you sure you want to delete this cast?</p>
-    {{form.as_p}}
-    <input type="submit" value="confirm">
-</form>
+<h1 class="h3 mb-3">Delete cast</h1>
+<div class="card" style="max-width: 560px">
+    <div class="card-body">
+        <p class="mb-2">Delete this cast?</p>
+        <p class="mb-3"><strong>{% if object.cast_id %}{{ object.cast_id }} · {% endif %}{{ object.startdate|date:"Y-m-d H:i"|default:"No start time" }}</strong>
+            {% if object.winch %} on {{ object.winch }}{% endif %}{% if object.deploymenttype %} ({{ object.deploymenttype }}){% endif %}</p>
+        <p class="small text-muted">The winch's logged readings are kept: only the cast record goes.</p>
+        <form action="" method="post" class="d-flex" style="gap: 8px">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-danger">Delete</button>
+            <a class="btn btn-outline-secondary" href="{% url 'castdetail' object.pk %}">Cancel</a>
+        </form>
+    </div>
+</div>
 {% endblock content %}

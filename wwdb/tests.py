@@ -190,7 +190,7 @@ class AdminOnlyTests(TestCase):
 
     def test_cast_editing_is_admin_only(self):
         cast = Cast.objects.create()
-        for name in ('castedit', 'castmanualedit'):
+        for name in ('castedit',):
             with self.subTest(page=name):
                 self.client.force_login(self.user)
                 self.assertEqual(self.client.get(reverse(name, args=[cast.pk])).status_code, 403)
@@ -1654,10 +1654,14 @@ class CastFormTests(TestCase):
         self.assertFalse(form.fields['enddate'].required)  # The cast may not have ended.
 
     def test_manual_cast_has_tension_and_payout(self):
-        response = self.client.get(reverse('castmanualenter'))
+        # One Add past cast: max tension and payout typed in, or filled in by the calculator
+        response = self.client.get(reverse('caststartend'))
         self.assertContains(response, 'Max tension (lbf)')
         self.assertContains(response, 'Max payout (m)')
+        self.assertContains(response, 'data-cast-calculator')
         self.assertContains(response, 'data-modal-form')
+        self.assertRedirects(self.client.get(reverse('castmanualenter')), reverse('caststartend'),
+                             fetch_redirect_response=False)
 
 
 class CastIdTests(CastFormTests):
@@ -3097,13 +3101,19 @@ class CastTensionMemberTests(TestCase):
         self.add_past_cast(3)
         self.add_past_cast(4)
         self.add_past_cast(20)
-        report = self.client.get(reverse('unols_report_file'), {'wire': self.old.pk}).content.decode()
+        report = self.client.get(reverse('unols_report_file'), {'enddate': '2026-11-04'}).content.decode()
         self.assertIn('#Number of casts: 2\n', report)
         self.assertIn('#Dates: 2026-11-03 through 2026-11-04\n', report)
         self.assertIn(f'#Tension member: {self.old}\n', report)
-        # Casts on both tension members: back to the page, saying why.
-        response = self.client.get(reverse('unols_report_file'), follow=True)
-        self.assertContains(response, 'more than one tension member')
+        # Casts on both tension members: a report each, in a zip
+        import io
+        import zipfile
+        response = self.client.get(reverse('unols_report_file'))
+        self.assertEqual(response['Content-Type'], 'application/zip')
+        files = zipfile.ZipFile(io.BytesIO(response.content))
+        self.assertEqual(len(files.namelist()), 2)
+        old = [name for name in files.namelist() if str(self.old) in name]
+        self.assertIn('#Number of casts: 2\n', files.read(old[0]).decode())
 
 
 class CastSafeWorkingTensionTests(CastTensionMemberTests):
@@ -3573,36 +3583,17 @@ class CastPagesTests(TestCase):
         self.assertEqual(response.context['chart']['samples'], 3600)
         self.assertEqual(response.context['chart']['rate'], '1.0 per second')
         self.assertContains(response, '125% of safe working tension')
-        self.assertContains(response, 'Recalculate from logged data')
+        self.assertContains(response, reverse('castedit', args=[self.cast.pk]))
+        self.assertContains(response, reverse('castdelete', args=[self.cast.pk]))
 
     def test_old_end_page_redirects(self):
         self.assertRedirects(self.client.get(f'/wwdb/casts/{self.cast.pk}/castenddetail/'),
                              reverse('castdetail', args=[self.cast.pk]), fetch_redirect_response=False)
 
-    def test_recalculate_shows_then_saves(self):
-        def fake_endcastcal(cast):
-            cast.maxtension = 2600
-            return True
-        url = reverse('castrecalculate', args=[self.cast.pk])
-        with patch.object(Cast, 'endcastcal', fake_endcastcal):
-            page = self.client.get(url)
-            self.cast.refresh_from_db()
-            self.assertEqual(self.cast.maxtension, 2500)  # Shown, not saved.
-            row = next(r for r in page.context['rows'] if r['label'] == 'Max tension (lbs)')
-            self.assertEqual((row['old'], row['new'], row['changed']), (2500, 2600, True))
-            self.client.post(url)
-        self.cast.refresh_from_db()
-        self.assertEqual(self.cast.maxtension, 2600)
-
-    def test_recalculate_without_logged_data_saves_nothing(self):
-        url = reverse('castrecalculate', args=[self.cast.pk])
-        with patch.object(Cast, 'endcastcal', lambda cast: False):
-            self.assertContains(self.client.get(url), "Couldn't read the logged data")
-            self.assertEqual(self.client.post(url).status_code, 200)
-
-    def test_recalculate_is_admin_only(self):
-        self.client.force_login(User.objects.create_user('user', password='x'))
-        self.assertNotEqual(self.client.get(reverse('castrecalculate', args=[self.cast.pk])).status_code, 200)
+    def test_recalculate_now_opens_edit(self):
+        # Edit cast's calculator does what Recalculate did
+        self.assertRedirects(self.client.get(reverse('castrecalculate', args=[self.cast.pk])),
+                             reverse('castedit', args=[self.cast.pk]), fetch_redirect_response=False)
 
     def test_list_columns_and_open_cast_banner(self):
         open_cast = Cast.objects.create(winch=self.winch, startdate=datetime.now() - timedelta(minutes=20))
@@ -3612,7 +3603,7 @@ class CastPagesTests(TestCase):
         self.assertIn('Cast in progress', html)
         self.assertIn('max tension so far <strong>1750 lbs</strong>', html)
         self.assertIn(reverse('castend', args=[open_cast.pk]), html)
-        self.assertEqual(len(re.findall(r'<th[ >]', html)), 11)  # with the cast ID
+        self.assertEqual(len(re.findall(r'<th[ >]', html)), 7)  # no duration, tension member or actions
         self.assertIn('125%', html)
         self.assertIn('class="form-control"', html)
 
@@ -4369,10 +4360,10 @@ class TensionMemberInstalledTests(TestCase):
         with patch('wwdb.models.mysql.connector.connect', side_effect=OSError('down')):
             self.past_cast(self.ctd)
         self.assertEqual(Cast.objects.get().wire, self.wire)
-        # The manual form has no tension member to choose: it's the winch's
-        response = self.past_cast(self.ctd, url='castmanualenter', maxtension=1000, maxpayout=500)
+        # Typed-in figures: still no tension member to choose: it's the winch's
+        response = self.past_cast(self.ctd, maxtension=1000, maxpayout=500)
         self.assertEqual(Cast.objects.latest('pk').wire, self.wire)
-        response = self.past_cast(self.trawl, url='castmanualenter', maxtension=1000, maxpayout=500)
+        response = self.past_cast(self.trawl, maxtension=1000, maxpayout=500)
         self.assertContains(response, 'Trawl Winch has no tension member installed on 2026-12-01.')
 
     def test_edit_cast_refuses_a_move_to_a_winch_with_none_but_old_records_stay_editable(self):
@@ -4390,7 +4381,7 @@ class TensionMemberInstalledTests(TestCase):
                                   startdate=datetime(2026, 12, 1, 10), enddate=datetime(2026, 12, 1, 11))
         with patch('wwdb.models.mysql.connector.connect', side_effect=OSError('down')):
             response = self.client.post(reverse('castedit', args=[old.pk]), {**data, 'notes': 'Fixed'})
-        self.assertRedirects(response, reverse('castreport'), fetch_redirect_response=False)
+        self.assertRedirects(response, reverse('castdetail', args=[old.pk]), fetch_redirect_response=False)
 
     def test_moving_one_onto_an_occupied_winch_moves_the_other_off(self):
         data = {'date': '2026-12-01', 'wireid': self.spare.pk, 'operator': op(), 'winch': self.ctd.pk}

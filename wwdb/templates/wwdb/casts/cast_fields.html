@@ -46,9 +46,21 @@ then the checkboxes and notes. Shows only the fields the form has.
 {% endif %}
 
 {% if 'maxtension' in form.fields %}
-<div class="form-row">
-    {% include "wwdb/includes/field.html" with field=form.maxtension cols="col-md-5" %}
-    {% include "wwdb/includes/field.html" with field=form.maxpayout cols="col-md-7" %}
+{# Typed in, filled in by the calculator (static/js/cast-calculator.js), or left blank to be
+   worked out when saving (views.save_cast_figures) #}
+<div class="form-row align-items-start">
+    {% include "wwdb/includes/field.html" with field=form.maxtension cols="col-md-4" nohelp=True %}
+    {% include "wwdb/includes/field.html" with field=form.maxpayout cols="col-md-4" nohelp=True %}
+    <div class="form-group col-md-4 mb-3">
+        <label class="d-none d-md-block">&nbsp;</label>
+        <button type="button" class="btn btn-outline-secondary btn-block" data-cast-calculator
+                data-url="{% url 'cast_figures' %}" title="Fill in max tension and payout from the logged data for the winch and times above">
+            <i class="bi bi-calculator" aria-hidden="true"></i> From logged data
+        </button>
+    </div>
+</div>
+<div class="small text-muted mt-n2 mb-3" data-calculator-message>
+    Leave them blank to work them out from the logged data when you save, or fill them in now with the calculator.
 </div>
 {% endif %}
 
