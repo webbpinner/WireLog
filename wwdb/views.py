@@ -2376,71 +2376,52 @@ class CruiseDelete(AdminRequiredMixin, DeleteView):
     template_name="wwdb/configuration/cruisedelete.html"
     success_url= reverse_lazy('cruiseconfigurehome')
 
-def check_docker_logger_status():
-    """Check whether the Docker logger is updating its status file."""
-    status_file = settings.BASE_DIR / 'persistent' / 'logging_status.json'
+# A status file not rewritten for this long counts as stale: its writer has stopped.
+# (The logger rewrites logging_status.json every second; service_status_reporter.py
+# rewrites host_service_status.json every WIRELOG_STATUS_INTERVAL, 5 s by default.)
+STATUS_STALE_SECONDS = 30
 
+
+def status_age(updated_at):
+    """Seconds since a status file's updated_at, or None if it has none."""
     try:
-        with open(status_file, 'r', encoding='utf-8') as file:
-            logger_status = json.load(file)
+        status_time = datetime.fromisoformat(updated_at or '')
+    except (ValueError, TypeError):
+        return None
+    # The host reporter writes UTC with its offset; the logger, local time without one.
+    now = datetime.now(status_time.tzinfo) if status_time.tzinfo else datetime.now()
+    return max(0, (now - status_time).total_seconds())
 
-        updated_at = logger_status.get('updated_at')
-        if not updated_at:
-            return False
-
-        status_time = datetime.fromisoformat(updated_at)
-        current_time = datetime.now(status_time.tzinfo)
-        age_seconds = (current_time - status_time).total_seconds()
-
-        # The logger updates this file every second.
-        return 0 <= age_seconds <= 10
-
-    except (OSError, json.JSONDecodeError, ValueError, TypeError):
-        return False
 
 @user_passes_test(lambda user: user.is_superuser)
 def servicestatus(request):
-    service_data = []
-
-    # Read container statuses and logs written by service_status_reporter.py.
+    """System › Service status: each container's state and recent log, as
+    service_status_reporter.py on the Docker host last wrote them. Unknown
+    when that report is missing or stale."""
     host_status_file = settings.BASE_DIR / 'persistent' / 'host_service_status.json'
-
     try:
         with open(host_status_file, 'r', encoding='utf-8') as file:
-            status_data = json.load(file)
-
-        host_status = status_data.get('services', {})
-        logs = status_data.get('logs', {})
-
+            report = json.load(file)
     except (OSError, json.JSONDecodeError):
-        host_status = {}
-        logs = {}
+        report = {}
+    age = status_age(report.get('updated_at'))
+    fresh = age is not None and age <= STATUS_STALE_SECONDS
+    running, logs = report.get('services', {}), report.get('logs', {})
+    logger_status, _ = read_logger_status()
+    services = []
+    for key, label in (('mysql', 'MySQL'), ('web', 'Web (gunicorn)'), ('logger', 'UDP logger')):
+        if not fresh:
+            state = 'unknown'
+        elif running.get(key) and (key != 'logger' or logger_is_fresh(logger_status)):
+            state = 'running'
+        else:
+            state = 'stopped'
+        services.append({'name': label, 'state': state, 'logs': logs.get(key, '')})
+    return render(request, 'wwdb/system/servicestatus.html', {
+        'services': services, 'report_age': format_age(int(age)) if age is not None else None,
+        'fresh': fresh, 'stale_seconds': STATUS_STALE_SECONDS,
+    })
 
-    # Containers reported by service_status_reporter.py on the Docker host.
-    containers = [
-        ('mysql', 'MySQL'),
-        ('web', 'Web (gunicorn)'),
-        ('logger', 'UDP logger'),
-    ]
-
-    for key, label in containers:
-        is_active = host_status.get(key, False)
-
-        # The logger must also be writing its heartbeat file.
-        if key == 'logger':
-            is_active = is_active and check_docker_logger_status()
-
-        service_data.append({
-            'name': label,
-            'is_active': is_active,
-            'logs': logs.get(key, 'No logs available. Is service_status_reporter.py running on the host?'),
-        })
-
-    context = {
-        'service_data': service_data,
-    }
-
-    return render(request, 'wwdb/reports/servicestatus.html', context)
 
 def read_logger_status():
     """Read the status file the UDP logger rewrites every second.
@@ -2462,14 +2443,10 @@ def read_logger_status():
 
 
 def logger_is_fresh(status):
-    """Whether the logger rewrote its status file in the last 30 seconds
+    """Whether the logger rewrote its status file in the last STATUS_STALE_SECONDS
     (it does every second while running)."""
-    try:
-        status_time = datetime.fromisoformat(status.get('updated_at') or '')
-        age_seconds = (datetime.now(status_time.tzinfo) - status_time).total_seconds()
-        return 0 <= age_seconds <= 30
-    except (ValueError, TypeError):
-        return False
+    age = status_age(status.get('updated_at'))
+    return age is not None and age <= STATUS_STALE_SECONDS
 
 
 def winch_listening(statuses, logger_status):
@@ -2490,11 +2467,11 @@ def winch_listening(statuses, logger_status):
 
 
 def format_age(seconds):
-    if seconds < 60:
-        return f"{seconds} seconds ago"
-    if seconds < 3600:
-        return f"{seconds // 60} minutes ago"
-    return f"{seconds // 3600} hours ago"
+    """e.g. "5 seconds ago", "1 minute ago", "29 hours ago"."""
+    for size, unit in ((3600, 'hour'), (60, 'minute'), (1, 'second')):
+        if seconds >= size or size == 1:
+            count = seconds // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
 
 
 # A winch display clock further than this from the server's is flagged.
@@ -2553,8 +2530,10 @@ def stream_status(stream, logger_status):
     else:
         packet_age = "Never received"
     offset = clock_offset(runtime.get('latest'))
+    written = status_age(runtime.get('last_written')) if runtime.get('last_written') else None
     return {'stream': stream, 'runtime': runtime,
             'packet_age': packet_age, 'age_seconds': age_seconds,
+            'stored_age': format_age(int(written)) if written is not None else None,
             'clock_offset': offset, 'clock_offset_text': format_offset(offset),
             'clock_off': offset is not None and abs(offset) > CLOCK_OFFSET_WARN_SECONDS}
 
@@ -2569,14 +2548,15 @@ def latest_packet_age(statuses):
 
 @user_passes_test(lambda user: user.is_superuser)
 def logging_status(request):
-    logger_status, is_active = read_logger_status()
+    """System › Logging status: whether the logger is running, and each UDP stream's
+    listener, last packet, display clock and last error (stream_status)."""
+    logger_status, _ = read_logger_status()
     streams = UDPStream.objects.select_related('winch').order_by('winch__name', 'port')
     statuses = [stream_status(stream, logger_status) for stream in streams]
+    age = status_age(logger_status.get('updated_at'))
     return render(request, 'wwdb/system/logging_status.html', {
-        'logger_service': 'docker logger',
-        'is_active': is_active,
-        'service_logs': 'Logger status is read from logging_status.json.',
-        'streams': streams,
+        'logger_running': logger_is_fresh(logger_status),
+        'report_age': format_age(int(age)) if age is not None else None,
         'stream_statuses': statuses,
         'clocks_off': [s for s in statuses if s['clock_off']],
         'clock_warn_seconds': CLOCK_OFFSET_WARN_SECONDS,
@@ -2584,27 +2564,6 @@ def logging_status(request):
     })
 
 
-"""
-import win32serviceutil
-
-def check_service_status(service_name):
-    try:
-        # Get the status of the service
-        status = win32serviceutil.QueryServiceStatus(service_name)[1]
-        # Service status codes: 1 = SERVICE_STOPPED, 2 = SERVICE_START_PENDING, 3 = SERVICE_STOP_PENDING, 4 = SERVICE_RUNNING
-        return status == 4  # Check if the service is running
-    except Exception as e:
-        return False
-
-def servicestatus(request):
-    service_name = 'MySQL80'  # Change this to your service name
-    is_active = check_service_status(service_name)
-    context = {
-        'service_name': service_name,
-        'is_active': is_active,
-    }
-    return render(request, 'wwdb/reports/servicestatus.html', context)
-"""
 
 
 """

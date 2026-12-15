@@ -713,7 +713,7 @@ class MessageFormatTests(TestCase):
         page = self.client.get(reverse('winchdetail', args=[winch.pk])).content.decode()
         self.assertIn('<td>LCI-90</td>', page)
         self.assertNotIn('Controller ID', page)
-        self.assertIn('LCI-90 <span class="text-muted small">(device 4)</span>',
+        self.assertIn('<span class="d-block small text-muted">LCI-90, device 4</span>',
                       self.client.get(reverse('logging_status')).content.decode())
         self.assertEqual(winch.monitoring_system, 'LCI-90, Test ft/kN')
         winch.tension_monitoring_system = 'LCI-90i'

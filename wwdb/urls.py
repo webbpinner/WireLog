@@ -161,7 +161,8 @@ urlpatterns = [
     path('live/', views.live_dashboard, name='live_dashboard'),
     path('casts/live/', RedirectView.as_view(pattern_name='live_dashboard')),  # where it was
     path('casts/live/data/', views.live_data, name='live_data'),
-    path('reports/servicestatus/', views.servicestatus, name='servicestatus'),
+    path('system/service-status/', views.servicestatus, name='servicestatus'),
+    path('reports/servicestatus/', RedirectView.as_view(pattern_name='servicestatus')),
     path('system/logging-status/', views.logging_status, name='logging_status'),
     path('zoom-data/', views.chart_data_zoom, name='chart_data_zoom'),
 ]

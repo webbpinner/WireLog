@@ -1,0 +1,40 @@
+{% extends "wwdb/base.html" %}
+{% comment %}
+System › Service status (views.servicestatus): each container's state and recent log, from
+service_status_reporter.py on the Docker host. Unknown when its report is missing or stale.
+{% endcomment %}
+{% block content %}
+<p class="small text-muted mb-3">
+    Reported by <code>service_status_reporter.py</code> on the Docker host:
+    {% if report_age %}last {{ report_age }}{% else %}no report yet{% endif %}.
+    Logs are each container's latest lines, newest at the bottom.
+</p>
+{% if not fresh %}
+<div class="alert alert-warning" role="alert">
+    <strong>Status unknown.</strong>
+    {% if report_age %}The host's status report hasn't been updated for over {{ stale_seconds }} seconds{% else %}There's no status report from the host{% endif %}:
+    check that <code>service_status_reporter.py</code> is running there (<code>install_status_reporter.sh</code> sets it up).
+</div>
+{% endif %}
+
+{% for service in services %}
+<div class="card mb-4">
+    <div class="card-header d-flex align-items-center">
+        <h2 class="h5 mb-0">{{ service.name }}</h2>
+        <span class="badge ml-auto {% if service.state == 'running' %}badge-success{% elif service.state == 'stopped' %}badge-danger{% else %}badge-secondary{% endif %}">
+            {% if service.state == 'running' %}Running{% elif service.state == 'stopped' %}Stopped{% else %}Unknown{% endif %}
+        </span>
+    </div>
+    {% if service.logs %}
+    <pre class="service-log mb-0">{{ service.logs }}</pre>
+    {% else %}
+    <p class="card-body text-muted mb-0">No log reported.</p>
+    {% endif %}
+</div>
+{% endfor %}
+
+<script>
+// Open each log at its newest lines
+document.querySelectorAll('.service-log').forEach(function (log) { log.scrollTop = log.scrollHeight; });
+</script>
+{% endblock content %}

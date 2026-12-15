@@ -365,3 +365,11 @@ body.home-backdrop {
 /* A table whose long headers may wrap onto two lines, so every column fits on the page;
    its cells stay on one line (the nowrap class). */
 table.dataTable.nowrap.wrap-headers thead th { white-space: normal; vertical-align: bottom; }
+
+/* System › Service status: a container's recent log, under its card's header */
+.service-log {
+    max-height: 320px; overflow: auto; padding: 12px 16px;
+    background: #1e1e1e; color: #d4d4d4; font-size: 12px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+    border-bottom-left-radius: calc(.25rem - 1px); border-bottom-right-radius: calc(.25rem - 1px);
+}

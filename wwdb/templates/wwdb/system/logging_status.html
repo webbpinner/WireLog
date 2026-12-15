@@ -1,126 +1,76 @@
 {% extends "wwdb/base.html" %}
-
+{% comment %}
+System › Logging status (views.logging_status): whether the UDP logger is running, and what
+it last reported about each stream (views.stream_status). Streams are edited on the winch's page.
+{% endcomment %}
 {% block content %}
-<div>
-    <h2>Configured UDP Streams</h2>
-
-    <p>
-        <strong>Status report updated:</strong>
-        {% if logger_status.updated_at %}
-            {{ logger_status.updated_at }}
-        {% else %}
-            Not available
-        {% endif %}
-    </p>
-
-    {% if clocks_off %}
-        <div class="alert alert-warning" role="alert">
-            <strong>Winch display clock off:</strong>
-            {% for item in clocks_off %}{{ item.stream.winch }} is {{ item.clock_offset_text }}{% if not forloop.last %}; {% endif %}{% endfor %}.
-            Readings are stored by the display's time, so they won't line up with casts,
-            which use the server's clock. Set the display's clock, or turn on
-            "Match casts by the logger's receive time" in the winch's logging settings.
-        </div>
-    {% endif %}
-
-    {% if logger_status.error %}
-        <p class="text-danger">
-            <strong>Could not read logger status:</strong>
-            {{ logger_status.error }}
-        </p>
-    {% endif %}
-
-    <div class="table-responsive" id="logging-table-container">
-        <table id="logging-table" class="display nowrap table table-striped table-bordered">
-            <thead>
-                <tr>
-                    <th>Winch</th>
-                    <th>Listen Address</th>
-                    <th>UDP Port</th>
-                    <th>Format</th>
-                    <th>Enabled</th>
-                    <th>Listener</th>
-                    <th>Last Packet Received</th>
-                    <th>Last Packet Age</th>
-                    <th>Last Database Write</th>
-                    <th title="The winch display's clock against the server's, from the latest reading. More than {{ clock_warn_seconds }} s off is flagged.">Display Clock</th>
-                    <th>Last Error</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for item in stream_statuses %}
-                <tr>
-                    <td>{{ item.stream.winch }}</td>
-                    <td>{{ item.stream.listen_address }}</td>
-                    <td>{{ item.stream.port }}</td>
-                    <td>{{ item.stream.format.name }}{% if item.stream.device_id %} <span class="text-muted small">(device {{ item.stream.device_id }})</span>{% endif %}</td>
-                    <td>{{ item.stream.enabled|yesno:"Yes,No" }}</td>
-                    <td>
-                        {% if item.runtime.listening %}
-                            <span class="text-success">Listening</span>
-                        {% elif item.stream.enabled %}
-                            <span class="text-danger">Not listening</span>
-                        {% else %}
-                            <span class="text-muted">Disabled</span>
-                        {% endif %}
-                    </td>
-                    <td>
-                        {{ item.runtime.last_received|default:"Never" }}
-                    </td>
-                    <td>{{ item.packet_age }}</td>
-                    <td>
-                        {{ item.runtime.last_written|default:"Never" }}
-                    </td>
-                    <td>
-                        {% if item.clock_off %}
-                            <span class="text-danger">{{ item.clock_offset_text }}</span>
-                        {% elif item.clock_offset is None %}
-                            <span class="text-muted">{{ item.clock_offset_text }}</span>
-                        {% else %}
-                            {{ item.clock_offset_text }}
-                        {% endif %}
-                    </td>
-                    <td>
-                        {% if item.runtime.last_error %}
-                            <span class="text-danger">
-                                {{ item.runtime.last_error }}
-                            </span>
-                        {% else %}
-                            None reported
-                        {% endif %}
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="10">No UDP streams configured.</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-
-    <h2 class="mt-4">Recent Logger Logs</h2>
-
-    <pre style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ service_logs }}</pre>
+<div class="d-flex flex-wrap align-items-center mb-2" style="gap: 12px">
+    <h2 class="h4 mb-0">UDP logger</h2>
+    {% if logger_running %}<span class="badge badge-success">Running</span>{% else %}<span class="badge badge-danger">Stopped</span>{% endif %}
+    <span class="small text-muted">{% if report_age %}Last reported {{ report_age }}{% else %}No report yet{% endif %}</span>
 </div>
+<p class="small text-muted">
+    Each UDP stream and what the logger last reported about it. A winch's streams are set up on its page.
+    {% if not logger_running %}The logger rewrites its report every second: an old one means it has stopped (see Service status).{% endif %}
+</p>
 
+{% if logger_status.error %}
+<div class="alert alert-danger" role="alert"><strong>The logger's report can't be read:</strong> {{ logger_status.error }}</div>
+{% endif %}
+
+{% if clocks_off %}
+<div class="alert alert-warning" role="alert">
+    <strong>Winch display clock off:</strong>
+    {% for item in clocks_off %}{{ item.stream.winch }} is {{ item.clock_offset_text }}{% if not forloop.last %}; {% endif %}{% endfor %}.
+    Readings are stored by the display's time, so they won't line up with casts,
+    which use the server's clock. Set the display's clock, or turn on
+    "Match casts by the logger's receive time" in the winch's logging settings.
+</div>
+{% endif %}
+
+<table id="table" class="display nowrap wrap-headers" style="width:100%">
+    <thead>
+        <tr>
+            <th>Winch</th>
+            <th>Stream</th>
+            <th>Listener</th>
+            <th>Last packet</th>
+            <th title="The winch display's clock against the server's, from the latest reading. More than {{ clock_warn_seconds }} s off is flagged.">Display clock</th>
+            <th>Problems</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for item in stream_statuses %}
+    <tr>
+        <td><a href="{% url 'winchdetail' item.stream.winch_id %}">{{ item.stream.winch }}</a></td>
+        <td>{{ item.stream.listen_address }}:{{ item.stream.port }}
+            <span class="d-block small text-muted">{{ item.stream.format.name }}{% if item.stream.device_id %}, device {{ item.stream.device_id }}{% endif %}</span></td>
+        <td>
+            {% if not item.stream.enabled %}<span class="badge badge-secondary">Off</span>
+            {% elif item.runtime.listening and logger_running %}<span class="badge badge-success">Listening</span>
+            {% else %}<span class="badge badge-danger">Not listening</span>{% endif %}
+        </td>
+        <td data-order="{{ item.age_seconds|default_if_none:999999999 }}">
+            <span{% if item.runtime.last_received %} title="{{ item.runtime.last_received }}"{% endif %}>{{ item.packet_age }}</span>
+            {% if item.stored_age %}<span class="d-block small text-muted" title="{{ item.runtime.last_written }}">stored {{ item.stored_age }}</span>{% endif %}
+        </td>
+        <td>
+            {% if item.clock_off %}<span class="text-danger">{{ item.clock_offset_text }}</span>
+            {% elif item.clock_offset is None %}<span class="text-muted">{{ item.clock_offset_text }}</span>
+            {% else %}{{ item.clock_offset_text }}{% endif %}
+        </td>
+        <td style="white-space: normal">{% if item.runtime.last_error %}<span class="text-danger">{{ item.runtime.last_error }}</span>{% else %}<span class="text-muted">None</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
 
 <script>
-    $(document).ready(function () {
-        const navbarHeight = $('.navbar').outerHeight() || 0;
-
-        if (!$.fn.DataTable.isDataTable('#logging-table')) {
-            $('#logging-table').DataTable({
-                scrollX: true,
-                order: [],
-                fixedHeader: {
-                    header: true,
-                    headerOffset: navbarHeight
-                }
-            });
-        }
+$(function () {
+    window.initFixedHeaderTable('#table', {
+        order: [[0, 'asc']],
+        language: { emptyTable: 'No UDP streams: add one on a winch\'s page.' }
     });
+});
 </script>
-
-
-{% endblock %}
+{% endblock content %}
