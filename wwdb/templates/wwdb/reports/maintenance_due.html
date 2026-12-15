@@ -6,7 +6,10 @@ each active winch for a calibration. Overdue first.
 {% endcomment %}
 
 {% block content %}
-<h2 class="h4">Maintenance due</h2>
+<div class="d-flex flex-wrap align-items-center mb-2" style="gap: 12px">
+    <h2 class="h4 mb-0">Maintenance due</h2>
+    <a class="btn btn-outline-secondary btn-sm ml-auto" href="{% url 'maintenance_due' %}?format=pdf">Download PDF</a>
+</div>
 <p class="small text-muted">
     Lubrication follows each tension member's lubrication interval (UNOLS Wire Pool policy: at least every 12 months).
     Break tests and calibrations follow RVSS Appendix A's table for the tension member's kind and factor of safety
@@ -37,7 +40,7 @@ each active winch for a calibration. Overdue first.
             <td data-order="{{ item.due|date:'Y-m-d' }}">{{ item.due|date:"Y-m-d" }}</td>
             <td>{{ item.kind }}</td>
             <td><a href="{{ item.url }}">{{ item.subject }}</a></td>
-            <td>{{ item.last|date:"Y-m-d" }}</td>
+            <td>{% if item.last_url %}<a href="{{ item.last_url }}">{{ item.last|date:"Y-m-d" }}</a>{% else %}{{ item.last|date:"Y-m-d" }}{% endif %}</td>
             <td class="small text-muted">{{ item.note }}</td>
         </tr>
         {% endfor %}

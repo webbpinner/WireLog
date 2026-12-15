@@ -1232,9 +1232,13 @@ def since_last_break_test(request):
 
 
 def maintenance_due(request):
-    """Lubrication, break test and calibration due dates, overdue first."""
+    """Lubrication, break test and calibration due dates, overdue first; ?format=pdf
+    for the PDF."""
+    items = reports.maintenance_due()
+    if request.GET.get('format') == 'pdf':
+        return report_files.maintenance_due_pdf(items, reports.DUE_SOON_DAYS)
     return render(request, 'wwdb/reports/maintenance_due.html', {
-        'items': reports.maintenance_due(),
+        'items': items,
         'soon_days': reports.DUE_SOON_DAYS,
         'break_test_months': reports.BREAK_TEST_INTERVAL_MONTHS,
         'calibration_months': reports.CALIBRATION_INTERVAL_MONTHS,

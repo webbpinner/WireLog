@@ -361,3 +361,7 @@ body.home-backdrop {
     border-radius: .5rem;
     box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .3);
 }
+
+/* A table whose long headers may wrap onto two lines, so every column fits on the page;
+   its cells stay on one line (the nowrap class). */
+table.dataTable.nowrap.wrap-headers thead th { white-space: normal; vertical-align: bottom; }

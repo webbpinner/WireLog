@@ -15,13 +15,11 @@ each active tension member's casts since its latest break test.
     shaded rows went below the tension member's factor of safety.
 </p>
 
-<table id="table" class="display nowrap" style="width:100%">
+<table id="table" class="display nowrap wrap-headers" style="width:100%">
     <thead class="thead-light">
         <tr>
             <th>Tension member</th>
-            <th>Winch</th>
             <th>Last break test</th>
-            <th>Breaking load (lbs)</th>
             <th>Casts</th>
             <th>Hours</th>
             <th>Deepest payout (m)</th>
@@ -34,9 +32,7 @@ each active tension member's casts since its latest break test.
         {% for s in summaries %}
         <tr class="{% if s.below_factor_of_safety %}table-danger{% endif %}">
             <td><a href="{{ s.url }}">{{ s.wire }}</a></td>
-            <td>{{ s.winch|default_if_none:"" }}</td>
-            <td data-order="{{ s.since|date:'Y-m-d' }}">{% if s.since %}{{ s.since|date:"Y-m-d" }}{% else %}<span class="text-muted">None on record</span>{% endif %}</td>
-            <td>{{ s.breaking_load|floatformat:0 }}</td>
+            <td data-order="{{ s.since|date:'Y-m-d' }}">{% if s.since %}<a href="{{ s.test_url }}">{{ s.since|date:"Y-m-d" }}</a>{% else %}<span class="text-muted">None on record</span>{% endif %}</td>
             <td>{{ s.cast_count }}</td>
             <td>{{ s.hours }}</td>
             <td>{{ s.deepest_payout|default_if_none:"" }}</td>

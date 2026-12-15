@@ -4,14 +4,14 @@
 
 {% block content %}
 
-<h2 class="h4">Safe working tensions</h2>
-<br>
-
-<button id="safeworkingtensions_file" class="btn btn-primary btn-sm">
-    Download PDF
-</button>
-
-<br><br>
+<div class="d-flex flex-wrap align-items-center mb-2" style="gap: 12px">
+    <h2 class="h4 mb-0">Safe working tensions</h2>
+    <a class="btn btn-outline-secondary btn-sm ml-auto" href="{% url 'safeworkingtensions_file' %}">Download PDF</a>
+</div>
+<p class="small text-muted">
+    Each winch's tension member and its safe working tension: the absolute breaking load
+    (the lower of the nominal and tested loads) divided by the factor of safety.
+</p>
 
 <table id="table" class="display nowrap" style="width:100%">
     <thead class="thead-light">
@@ -26,8 +26,8 @@
     <tbody>
         {% for posting in postings %}
         <tr>
-            <td>{{ posting.winch }}</td>
-            <td>{{ posting.wire }}</td>
+            <td><a href="{{ posting.winch_url }}">{{ posting.winch }}</a></td>
+            <td><a href="{{ posting.wire_url }}">{{ posting.wire }}</a></td>
             <td>{{ posting.length|floatformat:0 }}</td>
             <td>{{ posting.factor_of_safety|default_if_none:"" }}</td>
             <td>{{ posting.swt|floatformat:0 }}</td>
@@ -46,13 +46,6 @@ $(function () {
     -------------------------------- */
     window.initFixedHeaderTable('#table', {
         order: [[0, 'desc']]
-    });
-
-    /* -------------------------------
-       Download button
-    -------------------------------- */
-    $('#safeworkingtensions_file').on('click', function () {
-        window.location.href = "{% url 'safeworkingtensions_file' %}";
     });
 
     /* -------------------------------

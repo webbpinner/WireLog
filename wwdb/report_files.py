@@ -410,10 +410,16 @@ def word_widths(lay, columns, rows):
             for i, heading in enumerate(columns)]
 
 
-def fitted_widths(lay, columns, rows):
+def fitted_widths(lay, columns, rows, whole_cells=False):
     """Column widths across the frame: each column its narrowest unbroken width, the last
-    (notes) what's left. Scaled down if even that doesn't fit."""
+    (notes) what's left. Scaled down if even that doesn't fit. whole_cells: every column but
+    the last wide enough for its cells on one line (headings may still wrap at words)."""
     widths = word_widths(lay, columns, rows)
+    if whole_cells:
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        for i in range(len(columns) - 1):
+            widths[i] = max(widths[i], max((stringWidth(str(row[i]), lay.font, lay.cell.fontSize)
+                                            for row in rows), default=0) + CELL_PADDING)
     spare = lay.frame_width - sum(widths)
     if spare >= 0:
         widths[-1] += spare
@@ -491,15 +497,14 @@ def cruise_zip(report):
     return attachment(buffer.getvalue(), f'{report.filename}.zip', 'application/zip')
 
 
-SINCE_BREAK_TEST_COLUMNS = ['Tension member', 'Winch', 'Last break test', 'Breaking load (lbs)', 'Casts',
-                            'Hours', 'Deepest payout (m)', 'Highest tension (lbs)',
-                            'Lowest factor of safety', 'Factor of safety']
+SINCE_BREAK_TEST_COLUMNS = ['Tension member', 'Last break test', 'Casts', 'Hours', 'Deepest payout (m)',
+                            'Highest tension (lbs)', 'Lowest factor of safety', 'Factor of safety']
 
 
 def since_break_test_rows(summaries):
-    return [[str(s.wire), text(s.winch), text(s.since) or 'None on record', text(s.breaking_load),
-             s.cast_count, text(s.hours), text(s.deepest_payout), text(s.highest_tension),
-             text(s.lowest_factor_of_safety), text(s.factor_of_safety)] for s in summaries]
+    return [[str(s.wire), text(s.since) or 'None on record', s.cast_count, text(s.hours),
+             text(s.deepest_payout), text(s.highest_tension), text(s.lowest_factor_of_safety),
+             text(s.factor_of_safety)] for s in summaries]
 
 
 def since_break_test_pdf(summaries):
@@ -516,10 +521,40 @@ def since_break_test_pdf(summaries):
                       "safety is the breaking load over the highest tension; shaded rows went below the "
                       "tension member's factor of safety."),
             Spacer(1, 8),
-            data_table(lay, SINCE_BREAK_TEST_COLUMNS, since_break_test_rows(summaries), highlight=below),
+            # No notes column to take the spare width: the columns share it evenly
+            data_table(lay, SINCE_BREAK_TEST_COLUMNS, since_break_test_rows(summaries),
+                       widths=[lay.frame_width / len(SINCE_BREAK_TEST_COLUMNS)] * len(SINCE_BREAK_TEST_COLUMNS),
+                       highlight=below),
         ]
     return attachment(pdf_bytes('Since last break test', story),
                       f'since_last_break_test_{datetime.now():%Y%m%d}.pdf', 'application/pdf')
+
+
+MAINTENANCE_DUE_COLUMNS = ['Status', 'Due', 'What', 'Tension member or winch', 'Last done', 'Notes']
+
+
+def maintenance_due_pdf(items, soon_days):
+    """The Maintenance due page as a PDF: overdue rows shaded."""
+    overdue = [i for i, item in enumerate(items) if item.status == 'overdue']
+    soon = sum(item.status == 'soon' for item in items)
+    verdict = (('fail', f'{len(overdue)} overdue' + (f', {soon} due within {soon_days} days' if soon else ''))
+               if overdue else ('pass', 'Nothing overdue' + (f'; {soon} due within {soon_days} days' if soon else ''))
+               if items else ('n/a', 'No active tension members or winches'))
+    rows = [[item.status_text, text(item.due), item.kind, item.subject, text(item.last), item.note]
+            for item in items]
+
+    def story(lay, scratch):
+        return [
+            *title_block(lay, 'Maintenance due', verdict=verdict),
+            note(lay, 'Lubrication follows each tension member\'s lubrication interval; break tests and '
+                      'calibrations follow RVSS Appendix A\'s table for the tension member\'s kind and factor of '
+                      f'safety. Due within {soon_days} days is marked as soon; shaded rows are overdue.'),
+            Spacer(1, 8),
+            data_table(lay, MAINTENANCE_DUE_COLUMNS, rows,
+                       widths=fitted_widths(lay, MAINTENANCE_DUE_COLUMNS, rows, whole_cells=True), highlight=overdue),
+        ]
+    return attachment(pdf_bytes('Maintenance due', story),
+                      f'maintenance_due_{datetime.now():%Y%m%d}.pdf', 'application/pdf')
 
 
 def safe_working_tensions_pdf(postings):

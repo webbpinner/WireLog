@@ -470,6 +470,10 @@ class SinceBreakTest:
     def url(self):
         return reverse('wiredetail', args=[self.wire.pk])
 
+    @property
+    def test_url(self):
+        return reverse('breaktestdetail', args=[self.test.pk]) if self.test else ''
+
 
 def since_last_break_test(wires=None):
     """Each active tension member's casts since its latest dated break
@@ -502,6 +506,17 @@ class DueItem:
     due: object
     note: str = ''
     today: date = field(default_factory=date.today)
+    last_url: str = ''  # the record last done (its page), if any
+
+    @property
+    def status_text(self):
+        if self.status == 'overdue':
+            return f'Overdue {self.days_overdue} day{"s" if self.days_overdue != 1 else ""}'
+        if self.status == 'soon':
+            return f'Due in {self.days_left} day{"s" if self.days_left != 1 else ""}'
+        if self.status == 'unknown':
+            return 'No date'
+        return f'In {self.days_left} days'
 
     @property
     def days_left(self):
@@ -565,11 +580,13 @@ def wire_due_items(wire, today=None):
     return [
         DueItem('Lubrication', str(wire), url, lube.last.date if lube.last else None, lube.due,
                 note=f'Every {lube.interval} months' + ('' if lube.last else '; never lubricated, counted from when acquired'),
-                today=today),
+                today=today,
+                last_url=reverse('lubricationdetail', args=[lube.last.pk]) if lube.last else ''),
         DueItem('Break test', str(wire), url, test.date if test else None,
                 add_months(test.date, months) if test and months else None,
                 note=note if test else 'No dated break test on record',
-                today=today),
+                today=today,
+                last_url=reverse('breaktestdetail', args=[test.pk]) if test else ''),
     ]
 
 
@@ -593,7 +610,8 @@ def maintenance_due(today=None):
             calibration.date if calibration else None,
             add_months(calibration.date, months) if calibration and months else None,
             note=note if calibration else 'No calibration on record',
-            today=today))
+            today=today,
+            last_url=reverse('calibrationdetail', args=[calibration.pk]) if calibration else ''))
     return sorted(items, key=lambda item: item.sort_key)
 
 
@@ -606,6 +624,8 @@ class SafeWorkingTension:
     length: object
     factor_of_safety: object
     swt: object
+    winch_url: str = ''
+    wire_url: str = ''
 
 
 def safe_working_tensions():
@@ -618,5 +638,6 @@ def safe_working_tensions():
         postings.append(SafeWorkingTension(
             winch=winch.name, wire=str(wire.nsfid or wire), length=wire.active_length,
             factor_of_safety=wire.factorofsafety.factorofsafety if wire.factorofsafety_id else None,
-            swt=wire.safe_working_tension))
+            swt=wire.safe_working_tension,
+            winch_url=reverse('winchdetail', args=[winch.pk]), wire_url=reverse('wiredetail', args=[wire.pk])))
     return sorted(postings, key=lambda p: (p.winch or '', p.wire))
