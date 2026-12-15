@@ -22,12 +22,12 @@ and edit and recalculate for admins.
     {% if cast.automatic %}<span class="badge badge-info" title="Started or ended by WireLog from the payout">Automatic</span>{% endif %}
     <div class="ml-auto d-flex flex-wrap" style="gap: 8px">
         {% if cast.startdate %}
-        <a class="btn btn-outline-secondary btn-sm" href="{% url 'charts' %}?start_date={{ cast.format_startdate_url }}&amp;end_date={{ cast.format_enddate_url|default_if_none:'' }}&amp;winch={{ cast.winch.id|default_if_none:'' }}">Open in Winch plots</a>
+        <a class="btn btn-outline-secondary btn-sm" href="{% url 'charts' %}?start_date={{ cast.format_startdate_url }}&amp;end_date={{ cast.format_enddate_url|default_if_none:'' }}&amp;winch={{ cast.winch.id|default_if_none:'' }}"><i class="bi bi-graph-up" aria-hidden="true"></i> Open in Winch plots</a>
         {% endif %}
         {% if user.is_superuser %}
-        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast">Edit</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</button>
         <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'castdelete' cast.pk %}"
-                data-description="{% if cast.cast_id %}{{ cast.cast_id }} · {% endif %}{{ cast.startdate|date:'Y-m-d H:i'|default:'No start time' }}{% if cast.winch %} on {{ cast.winch }}{% endif %}">Delete</button>
+                data-description="{% if cast.cast_id %}{{ cast.cast_id }} · {% endif %}{{ cast.startdate|date:'Y-m-d H:i'|default:'No start time' }}{% if cast.winch %} on {{ cast.winch }}{% endif %}"><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
         {% endif %}
     </div>
 </div>
@@ -42,7 +42,7 @@ and edit and recalculate for admins.
 {% with missing=cast.missing_details %}{% if missing %}
 <div class="alert alert-info d-flex flex-wrap align-items-center" role="status" style="gap: 12px">
     <span class="mr-auto">Winch Wench {% if cast.startoperator.is_automatic %}started{% else %}ended{% endif %} this cast from the payout. It still needs its {{ missing|join:", " }}.</span>
-    {% if user.is_superuser %}<button type="button" class="btn btn-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast">Fill them in</button>{% endif %}
+    {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'castedit' cast.pk %}" data-title="Edit cast"><i class="bi bi-pencil" aria-hidden="true"></i> Fill them in</button>{% endif %}
 </div>
 {% endif %}{% endwith %}
 

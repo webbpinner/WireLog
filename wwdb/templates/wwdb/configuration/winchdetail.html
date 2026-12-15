@@ -23,7 +23,7 @@ One winch: its details, UDP streams and logging settings together
     {% if state.details %}<span class="text-muted small">{{ state.details|capfirst }}</span>{% endif %}
     <div class="ml-auto d-flex" style="gap: 8px">
         {% if user.is_authenticated and not state.is_retired %}
-        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{{ state_url }}" data-title="Change the state of {{ winch.name }}">Change state</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{{ state_url }}" data-title="Change the state of {{ winch.name }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Change state</button>
         {% endif %}
         {% if user.is_superuser %}
         <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'winchtabledelete' winch.pk %}" data-mode="ajax"
@@ -138,13 +138,12 @@ One winch: its details, UDP streams and logging settings together
                         <th scope="col">Enabled</th>
                         <th scope="col">Listener</th>
                         <th scope="col">Last packet</th>
-                        {% if user.is_superuser %}<th scope="col" class="actions-col">Actions</th>{% endif %}
                     </tr>
                 </thead>
                 <tbody>
                     {% for item in stream_statuses %}
                     <tr>
-                        <td>{{ item.stream.listen_address }}</td>
+                        <td>{% if user.is_superuser %}{% url 'udpstream_edit' item.stream.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit UDP stream" data-delete-url="{% url 'udpstream_delete' item.stream.pk %}" data-delete-description="Port {{ item.stream.port }}" data-delete-message="Delete this UDP stream? The winch stops logging from it; what it logged is kept.">{{ item.stream.listen_address }}</a>{% else %}{{ item.stream.listen_address }}{% endif %}</td>
                         <td>{{ item.stream.port }}</td>
                         <td>{{ item.stream.format.name }}</td>
                         <td>{{ item.stream.device_id|default:"Any" }}</td>
@@ -155,15 +154,6 @@ One winch: its details, UDP streams and logging settings together
                             {% else %}<span class="text-muted">Off</span>{% endif %}
                         </td>
                         <td>{{ item.packet_age }}</td>
-                        {% if user.is_superuser %}
-                        <td class="actions-col">
-                            {% url 'udpstream_edit' item.stream.pk as edit_url %}
-                            {% url 'udpstream_delete' item.stream.pk as delete_url %}
-                            {% with port=item.stream.port|stringformat:"s" %}
-                            {% include "wwdb/includes/row_actions.html" with edit_title="Edit UDP stream" description="Port "|add:port %}
-                            {% endwith %}
-                        </td>
-                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -217,7 +207,7 @@ One winch: its details, UDP streams and logging settings together
                                         {% if forloop.last %}disabled{% endif %}><i class="bi bi-arrow-down" aria-hidden="true"></i></button>
                             </form>
                             <button type="button" class="btn btn-outline-secondary btn-sm" data-form-url="{% url 'sheavemove_add' %}?sheave={{ sheave.pk }}&amp;winch={{ winch.pk }}&amp;remove=1"
-                                    data-title="Remove {{ sheave }}">Remove</button>
+                                    data-title="Remove {{ sheave }}"><i class="bi bi-dash-circle" aria-hidden="true"></i> Remove</button>
                         </td>
                     </tr>
                     {% empty %}
@@ -275,21 +265,14 @@ One winch: its details, UDP streams and logging settings together
     {% if state_moves %}
     <div class="table-responsive">
         <table class="table table-sm mb-0">
-            <thead><tr><th>Date</th><th>State</th><th>Entered by</th><th>Notes</th>{% if user.is_superuser %}<th class="actions-col">Actions</th>{% endif %}</tr></thead>
+            <thead><tr><th>Date</th><th>State</th><th>Entered by</th><th>Notes</th></tr></thead>
             <tbody>
             {% for m in state_moves %}
             <tr>
-                <td>{{ m.date|date:"Y-m-d"|default:"Before records began" }}</td>
+                <td>{% if user.is_superuser %}{% url 'winchmove_edit' m.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit winch state"{% if m.pk in undoable %} data-delete-url="{% url 'winchmove_delete' m.pk %}" data-delete-label="Undo" data-delete-description="{{ m.place }}" data-delete-message="Undo this state change? Only the latest can be undone: record it again if it was right."{% endif %}>{{ m.date|date:"Y-m-d"|default:"Before records began" }}</a>{% else %}{{ m.date|date:"Y-m-d"|default:"Before records began" }}{% endif %}</td>
                 <td>{{ m.place }}{% if m.service_details %} <span class="text-muted small">({{ m.service_details }})</span>{% endif %}</td>
                 <td>{{ m.enteredby|default:"" }}</td>
                 <td>{{ m.notes }}</td>
-                {% if user.is_superuser %}
-                <td class="actions-col">
-                    {% url 'winchmove_edit' m.pk as edit_url %}
-                    {% if m.pk in undoable %}{% url 'winchmove_delete' m.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
-                    {% include "wwdb/includes/row_actions.html" with edit_title="Edit winch state" description=m.place delete_mode="htmx" %}
-                </td>
-                {% endif %}
             </tr>
             {% endfor %}
             </tbody>

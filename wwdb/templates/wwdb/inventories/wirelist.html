@@ -8,9 +8,9 @@
 {% url 'wireadd' as add_url %}
 {% include "wwdb/includes/add_button.html" with label="Add tension member" %}
 {% if show_retired %}
-<a href="{% url 'wirelist' %}" class="btn btn-outline-secondary btn-sm ml-2">Hide retired</a>
+<a href="{% url 'wirelist' %}" class="btn btn-outline-secondary btn-sm ml-2"><i class="bi bi-eye-slash" aria-hidden="true"></i> Hide retired</a>
 {% elif retired_count %}
-<a href="{% url 'wirelist' %}?retired=1" class="btn btn-outline-secondary btn-sm ml-2">Show retired ({{ retired_count }})</a>
+<a href="{% url 'wirelist' %}?retired=1" class="btn btn-outline-secondary btn-sm ml-2"><i class="bi bi-eye" aria-hidden="true"></i> Show retired ({{ retired_count }})</a>
 {% endif %}
 </div>
 

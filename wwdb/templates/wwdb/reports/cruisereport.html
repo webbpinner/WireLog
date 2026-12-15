@@ -85,10 +85,10 @@
 
         <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 8px">
             <h2 class="mb-0 mr-auto">{{ cruise.number }} cruise report</h2>
-            <button type="button" class="btn btn-outline-primary btn-sm d-print-none" data-form-url="{% url 'cruiseedit' cruise.pk %}" data-title="Edit cruise">Edit</button>
+            <button type="button" class="btn btn-outline-primary btn-sm d-print-none" data-form-url="{% url 'cruiseedit' cruise.pk %}" data-title="Edit cruise"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</button>
             {% if user.is_superuser %}
             <button type="button" class="btn btn-outline-danger btn-sm delete-button d-print-none" data-url="{% url 'cruisedelete' cruise.pk %}"
-                    data-description="{{ cruise.number }}{% if cruise.name %} · {{ cruise.name }}{% endif %}">Delete</button>
+                    data-description="{{ cruise.number }}{% if cruise.name %} · {{ cruise.name }}{% endif %}"><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
             {% endif %}
         </div>
 
@@ -173,7 +173,7 @@
             {% csrf_token %}
             <label for="id_one_minute" class="small text-muted mb-0">Or upload nav-qa-processing's <code>_1min.geoCSV</code>:</label>
             <input type="file" name="one_minute" id="id_one_minute" accept=".geoCSV,.geocsv,.csv" required class="form-control-file" style="max-width: 280px">
-            <button type="submit" class="btn btn-outline-primary btn-sm">Upload and load</button>
+            <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-upload" aria-hidden="true"></i> Upload and load</button>
         </form>
     </div>
     <p class="small text-muted mt-2 mb-0">Each cast gets the ship's position at its start, end and max tension, between the one-minute fixes either side.</p>
@@ -229,10 +229,10 @@
     <br>
 
     {% url 'cruise_report_file' pk=cruise.id as file_url %}
-    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=pdf">Download PDF</a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=csv">Download CSV</a>
-    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=zip">Download all (zip)</a>
-    <a class="btn btn-outline-primary btn-sm" href="{% url 'cruise_rvss' cruise.id %}">RVSS Appendix A checks</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=pdf"><i class="bi bi-download" aria-hidden="true"></i> Download PDF</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=csv"><i class="bi bi-download" aria-hidden="true"></i> Download CSV</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ file_url }}?format=zip"><i class="bi bi-download" aria-hidden="true"></i> Download all (zip)</a>
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'cruise_rvss' cruise.id %}"><i class="bi bi-clipboard-check" aria-hidden="true"></i> RVSS Appendix A checks</a>
     <p class="small text-muted mt-1">The zip has the PDF, the CSV and a UNOLS report for each tension member used during the cruise.</p>
 
     <h4 class="mt-4">OpenVDM cruise package</h4>
@@ -244,7 +244,7 @@
     {% if user.is_superuser %}
     <form method="post" action="{% url 'cruise_package_write' cruise.pk %}">
         {% csrf_token %}
-        <button type="submit" class="btn btn-outline-primary btn-sm">Write now</button>
+        <button type="submit" class="btn btn-outline-primary btn-sm"><i class="bi bi-save" aria-hidden="true"></i> Write now</button>
     </form>
     {% endif %}
     {% else %}

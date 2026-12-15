@@ -21,7 +21,8 @@ Options:
 A button may also give its own question (data-message) and, for a record
 deleted from its own page, the page to go to afterwards (data-redirect).
 
-The Actions cell include (wwdb/includes/row_actions.html) draws these buttons.
+The detail pages' Delete buttons use it, and so does the edit dialog's Delete
+(data-delete-url on the link that opens it: static/js/edit-modal.js).
 {% endcomment %}
 <!-- Delete Confirmation Modal (Bootstrap 4) -->
 <div class="modal fade" id="deleteConfirmModal" tabindex="-1"

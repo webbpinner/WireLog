@@ -18,7 +18,7 @@ are on its own page (views.castdetail); the downloads have every column.
         since {{ cast.startdate|date:"Y-m-d H:i" }}{% if cast.cast_id %} · {{ cast.cast_id }}{% endif %}{% if cast.automatic %} · started by Winch Wench{% endif %}{% if cast.deploymenttype %} · {{ cast.deploymenttype }}{% endif %}
         · max tension so far <strong>{% if cast.peak_so_far is not None %}{{ cast.peak_so_far|floatformat:0 }} lbs{% else %}–{% endif %}</strong>
     </span>
-    <a class="btn btn-outline-secondary btn-sm" href="{% url 'castdetail' cast.pk %}">View</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'castdetail' cast.pk %}"><i class="bi bi-eye" aria-hidden="true"></i> View</a>
     <a class="btn btn-danger btn-sm" href="{% url 'castend' cast.pk %}">End cast</a>
 </div>
 {% endfor %}
@@ -84,9 +84,9 @@ are on its own page (views.castdetail); the downloads have every column.
 </div>
 
 <div class="mt-3">
-    <a class="btn btn-outline-secondary btn-sm" href="{% url 'unols_report_file' %}?{{ filter_query }}{% if filter_query %}&amp;{% endif %}format=csv">Download UNOLS report (CSV)</a>
-    <a class="btn btn-outline-secondary btn-sm" href="{% url 'unols_report_file' %}?{{ filter_query }}{% if filter_query %}&amp;{% endif %}format=pdf">Download UNOLS report (PDF)</a>
-    <a class="btn btn-outline-secondary btn-sm" href="{% url 'cast_table_file' %}?{{ filter_query }}">Download table (CSV)</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'unols_report_file' %}?{{ filter_query }}{% if filter_query %}&amp;{% endif %}format=csv"><i class="bi bi-download" aria-hidden="true"></i> Download UNOLS report (CSV)</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'unols_report_file' %}?{{ filter_query }}{% if filter_query %}&amp;{% endif %}format=pdf"><i class="bi bi-download" aria-hidden="true"></i> Download UNOLS report (PDF)</a>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'cast_table_file' %}?{{ filter_query }}"><i class="bi bi-download" aria-hidden="true"></i> Download table (CSV)</a>
     <p class="small text-muted mt-1">Downloads cover the casts the filters above choose, with every column. A UNOLS report covers one tension member: casts on several get a report each (a zip of CSVs, or one PDF).</p>
 </div>
 

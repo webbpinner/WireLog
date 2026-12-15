@@ -13,7 +13,7 @@ Options:
                    (e.g. the next step) instead of reloading this page.
   extra_class      Extra classes, e.g. spacing ("mr-2").
 {% endcomment %}
-<button type="button" class="btn btn-success btn-sm {{ extra_class }}"
+<button type="button" class="btn btn-outline-primary btn-sm {{ extra_class }}"
         data-form-url="{{ add_url }}"
         data-title="{{ title|default:label }}"
         {% if follow_redirect %}data-follow-redirect{% endif %}>

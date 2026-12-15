@@ -15,7 +15,8 @@
  * A link with data-delete-url also gets a Delete button in the dialog's footer,
  * for admins: it closes this dialog and opens the shared delete confirmation
  * (static/js/delete-modal.js; the page includes delete_modal.html) with the
- * link's data-delete-description and data-delete-message, deleting in the
+ * link's data-delete-description and data-delete-message (data-delete-label
+ * renames the button, e.g. Undo for a move), deleting in the
  * background and reloading the page.
  * Without JavaScript the add and edit pages still work on their own.
  */
@@ -94,6 +95,7 @@ $(function () {
         followRedirect = 'followRedirect' in this.dataset;
         deleteFrom = this.dataset.deleteUrl && isSuperUser ? this : null;
         $delete.prop('hidden', !deleteFrom);
+        $('#editModalDeleteLabel').text(this.dataset.deleteLabel || 'Delete');
         $title.text(this.dataset.title || 'Edit');
         showLoading();
         editModal.show();

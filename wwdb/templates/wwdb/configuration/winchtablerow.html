@@ -8,7 +8,7 @@
         {% if winch.installed_since %}<div class="small text-muted">Since {{ winch.installed_since|date:"Y-m-d" }}</div>{% endif %}
         {% else %}
         <span class="text-muted">None installed</span>
-        {% if user.is_authenticated %}<div class="small"><a href="{% url 'wirelocationadd' %}?winch={{ winch.pk }}">Record a wire move</a></div>{% endif %}
+        {% if user.is_authenticated %}<div class="small"><a href="{% url 'wirelocationadd' %}?winch={{ winch.pk }}">Record a transfer</a></div>{% endif %}
         {% endif %}
     </td>
     <td>{% include "wwdb/includes/state_badge.html" with state=winch.state %}</td>

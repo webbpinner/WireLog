@@ -220,7 +220,7 @@ class CastForm(ModelForm):
             on = f' on {start:%Y-%m-%d}' if start else ''
             self.missing_wire_winch = winch
             self.add_error('winch', f'{winch} has no tension member installed{on}. '
-                                    'Record the wire move that put one on it first.')
+                                    'Record the transfer that put one on it first.')
 
 
 class StartCastForm(CastForm):

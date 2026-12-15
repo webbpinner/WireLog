@@ -191,7 +191,7 @@ document.addEventListener('DOMContentLoaded', function () {
         const box = card.field('cast');
         if (!info.cast) {
             box.innerHTML = '<span class="text-muted mr-auto">No cast in progress.</span>' +
-                            (canStartCasts ? '<a class="btn btn-sm btn-outline-danger" href="' + castStartUrl + '">Start cast</a>' : '');
+                            (canStartCasts ? '<a class="btn btn-sm btn-success" href="' + castStartUrl + '">Start cast</a>' : '');
             card.peak = null;
             return;
         }
@@ -265,7 +265,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } else if (!stale && !info.wire && r && Math.abs(r.payout) > info.deploy_payout) {
             // Wire is out, but no tension member is installed: its use would go unrecorded
             banner.className = 'live-banner alarm';
-            banner.textContent = 'Paying out with no tension member installed on this winch: record the wire move.';
+            banner.textContent = 'Paying out with no tension member installed on this winch: record the transfer.';
         }
 
         // A tile's value, its unit smaller beside it; '–' without one

@@ -34,7 +34,7 @@ then the checkboxes and notes. Shows only the fields the form has.
 <div class="alert alert-warning d-flex flex-wrap align-items-center" role="alert" style="gap: 12px">
     <span class="mr-auto"><strong>No tension member on {{ form.missing_wire_winch }}.</strong>
         A tension member is used only while it's installed on a winch, so a cast needs one.</span>
-    <a class="btn btn-outline-dark btn-sm" href="{% url 'wirelocationadd' %}?winch={{ form.missing_wire_winch.pk }}">Record a wire move</a>
+    <a class="btn btn-outline-primary btn-sm" href="{% url 'wirelocationadd' %}?winch={{ form.missing_wire_winch.pk }}"><i class="bi bi-arrow-left-right" aria-hidden="true"></i> Record a transfer</a>
 </div>
 {% endif %}
 {% endif %}

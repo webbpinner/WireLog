@@ -18,7 +18,7 @@ installs and its calibrations.
     <div class="ml-auto d-flex" style="gap: 8px">
         {% if user.is_authenticated and not state.is_retired %}
         <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;action=change"
-                data-title="Change the state of {{ cell }}">Change state</button>
+                data-title="Change the state of {{ cell }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Change state</button>
         {% endif %}
         {% if user.is_superuser %}<button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'loadcell_delete' cell.pk %}" data-mode="ajax"
                         data-redirect="{% url 'loadcelllist' %}" data-description="{{ cell }}"
@@ -74,22 +74,14 @@ installs and its calibrations.
     <div class="card-body">
         <div class="table-responsive">
             <table class="table mb-0">
-                <thead><tr><th>Date</th><th>To</th><th>Entered by</th><th>Notes</th>{% if user.is_superuser %}<th class="actions-col">Actions</th>{% endif %}</tr></thead>
+                <thead><tr><th>Date</th><th>To</th><th>Entered by</th><th>Notes</th></tr></thead>
                 <tbody>
                 {% for m in moves %}
                 <tr>
-                    <td>{{ m.date|date:"Y-m-d"|default:"Before records began" }}</td>
+                    <td>{% if user.is_superuser %}{% url 'loadcellmove_edit' m.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit load cell install"{% if m.pk in undoable %} data-delete-url="{% url 'loadcellmove_delete' m.pk %}" data-delete-label="Undo" data-delete-description="{{ m.place }}" data-delete-message="Undo this move? Only the latest can be undone: record it again if it was right."{% endif %}>{{ m.date|date:"Y-m-d"|default:"Before records began" }}</a>{% else %}{{ m.date|date:"Y-m-d"|default:"Before records began" }}{% endif %}</td>
                     <td>{{ m.place }}</td>
                     <td>{{ m.enteredby|default:"" }}</td>
                     <td>{{ m.notes }}</td>
-                    {% if user.is_superuser %}
-                    <td class="actions-col">
-                        {% url 'loadcellmove_edit' m.pk as edit_url %}
-                        {# Only the latest move can be undone (equipment_history) #}
-                        {% if m.pk in undoable %}{% url 'loadcellmove_delete' m.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
-                        {% include "wwdb/includes/row_actions.html" with edit_title="Edit load cell install" description=m.place delete_mode="htmx" %}
-                    </td>
-                    {% endif %}
                 </tr>
                 {% empty %}
                 <tr><td colspan="5" class="text-muted">No installs yet.</td></tr>

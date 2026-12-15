@@ -13,7 +13,7 @@ run on WireLog's records. Refreshes itself while a run is under way.
 
 <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 12px">
     <h1 class="h3 mb-0">RVSS Appendix A checks: {{ cruise.number }}</h1>
-    <a class="btn btn-outline-secondary btn-sm ml-auto" href="{% url 'cruisereport' cruise.pk %}">Back to the cruise report</a>
+    <a class="btn btn-outline-secondary btn-sm ml-auto" href="{% url 'cruisereport' cruise.pk %}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Back to the cruise report</a>
 </div>
 <p class="small text-muted">
     The winch data from {{ cruise.startdate|date:"Y-m-d" }} through {{ cruise.enddate|date:"Y-m-d" }}, checked against
@@ -47,7 +47,7 @@ run on WireLog's records. Refreshes itself while a run is under way.
 {% endfor %}
 
 {% if status.runs %}
-<p><a class="btn btn-outline-secondary btn-sm" href="{% url 'cruise_rvss_zip' cruise.pk %}">Download everything (zip)</a>
+<p><a class="btn btn-outline-secondary btn-sm" href="{% url 'cruise_rvss_zip' cruise.pk %}"><i class="bi bi-download" aria-hidden="true"></i> Download everything (zip)</a>
 <span class="small text-muted ml-2">Each winch's PDF report, wire log, checks and figures.</span></p>
 {% endif %}
 
@@ -57,7 +57,7 @@ run on WireLog's records. Refreshes itself while a run is under way.
         <h2 class="h5 mb-0">{{ run.winch }} · {{ run.wire }}</h2>
         <span class="text-muted small">{{ run.first }} through {{ run.last }} · {{ run.records }} readings, by {{ run.times }} · {{ run.deployments }} deployment{{ run.deployments|pluralize }} found</span>
         {% if run.failed %}<span class="badge badge-danger">{{ run.failed }} failed</span>{% endif %}
-        {% if run.pdf %}<a class="btn btn-outline-primary btn-sm ml-auto" href="{% url 'cruise_rvss_file' cruise.pk %}?name={{ run.pdf|urlencode }}">PDF report</a>{% endif %}
+        {% if run.pdf %}<a class="btn btn-outline-secondary btn-sm ml-auto" href="{% url 'cruise_rvss_file' cruise.pk %}?name={{ run.pdf|urlencode }}"><i class="bi bi-download" aria-hidden="true"></i> PDF report</a>{% endif %}
     </div>
     <div class="card-body">
         {% if run.thinned %}
@@ -93,7 +93,7 @@ run on WireLog's records. Refreshes itself while a run is under way.
                 {% for d in run.unmatched %}
                 <tr>
                     <td>{{ d.start }}</td><td>{{ d.end }}</td><td>{{ d.max_tension }}</td><td>{{ d.max_payout }}</td>
-                    <td><a class="btn btn-outline-success btn-sm" href="{{ d.add_url }}">Add as a past cast</a></td>
+                    <td><a class="btn btn-outline-primary btn-sm" href="{{ d.add_url }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add as a past cast</a></td>
                 </tr>
                 {% endfor %}
             </tbody>

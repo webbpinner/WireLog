@@ -20,7 +20,7 @@ been used, and its history (views.wiredetail).
     <div class="ml-auto d-flex" style="gap: 8px">
     {% if not state.is_retired %}
     <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{{ state_url }}"
-            data-title="Change the state of {{ wire.nsfid|default:'tension member' }}">Change state</button>
+            data-title="Change the state of {{ wire.nsfid|default:'tension member' }}"><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Change state</button>
     {% endif %}
     {% if user.is_superuser %}
     <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'wiredelete' wire.pk %}" data-mode="ajax"
@@ -41,7 +41,7 @@ been used, and its history (views.wiredetail).
         {{ due.interval }} month{{ due.interval|pluralize }} after it was {{ due.since }}{% if due.last %} ({{ due.last.date|date:"Y-m-d" }}){% endif %}.
         <span class="d-block small">Its lubrication interval is {{ due.interval }} month{{ due.interval|pluralize }} (Edit, under Details); the UNOLS Wire Pool asks for at least every {{ wire_pool_interval }}.</span>
     </div>
-    <button type="button" class="btn btn-sm {% if due.overdue %}btn-danger{% else %}btn-warning{% endif %} ml-auto"
+    <button type="button" class="btn btn-sm {% if due.overdue %}btn-outline-danger{% else %}btn-outline-dark{% endif %} ml-auto"
             data-form-url="{{ lubrication_url }}" data-title="Record lubrication on {{ wire.nsfid|default:'tension member' }}">
         <i class="bi bi-droplet" aria-hidden="true"></i> Record lubrication
     </button>

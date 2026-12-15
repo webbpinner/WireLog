@@ -24,8 +24,8 @@ rule that a tension member is used only while installed on a winch, one at a tim
         <td>{{ item.cast.wire|default:"–" }}</td>
         <td>{{ item.problem }}</td>
         <td class="text-nowrap">
-            {% if item.cast.winch %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'wirelocationadd' %}?winch={{ item.cast.winch.pk }}">Record a wire move</a>{% endif %}
-            {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'castedit' item.cast.pk %}">Edit cast</a>{% endif %}
+            {% if item.cast.winch %}<a class="btn btn-outline-primary btn-sm" href="{% url 'wirelocationadd' %}?winch={{ item.cast.winch.pk }}"><i class="bi bi-arrow-left-right" aria-hidden="true"></i> Record a transfer</a>{% endif %}
+            {% if user.is_superuser %}<a class="btn btn-outline-primary btn-sm" href="{% url 'castedit' item.cast.pk %}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit cast</a>{% endif %}
         </td>
     </tr>
     {% endfor %}
