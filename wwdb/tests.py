@@ -4956,3 +4956,510 @@ def fresh_from(environ):
     finally:
         os.environ.update(saved)
     return module
+
+
+# ------------------------------------------------------------------------------------------
+# The UI rework (December 2026): tests held back while the design settled.
+# ------------------------------------------------------------------------------------------
+
+class HomeBoardTests(TestCase):
+    """The home page's board (home_board.py): the cruise, the latest casts and what needs
+    attention, and the ?display=1 view for a monitor."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.ctd = Winch.objects.create(name='CTD Winch')
+        self.cruise = Cruise.objects.create(number='AB2601', startdate=date(2026, 12, 10), enddate=date(2026, 12, 20))
+
+    def cast(self, day, winch=None, **more):
+        start = datetime.combine(day, datetime.min.time()).replace(hour=10)
+        return Cast.objects.create(winch=winch or self.ctd, startdate=start, enddate=start + timedelta(hours=1), **more)
+
+    def test_cruise_panel_during_and_between_cruises(self):
+        from .home_board import cruise_panel
+        trawl = Winch.objects.create(name='Trawl Winch')
+        self.cast(date(2026, 12, 11)); self.cast(date(2026, 12, 12)); self.cast(date(2026, 12, 12), trawl)
+        self.cast(date(2026, 12, 1))  # before the cruise
+        panel = cruise_panel(today=date(2026, 12, 12))
+        self.assertEqual((panel.cruise, panel.day, panel.days, panel.total), (self.cruise, 3, 11, 3))
+        self.assertEqual(panel.by_winch, [('CTD Winch', 2), ('Trawl Winch', 1)])
+        upcoming = Cruise.objects.create(number='AB2602', startdate=date(2027, 1, 10), enddate=date(2027, 1, 20))
+        panel = cruise_panel(today=date(2026, 12, 25))
+        self.assertIsNone(panel.cruise)
+        self.assertEqual((panel.last, panel.next), (self.cruise, upcoming))
+
+    def test_recent_casts_are_the_cruises_ended_ones(self):
+        from .home_board import recent_casts
+        inside, outside = self.cast(date(2026, 12, 11)), self.cast(date(2026, 12, 1))
+        Cast.objects.create(winch=self.ctd, startdate=datetime(2026, 12, 12, 9))  # still open
+        self.assertEqual(recent_casts(self.cruise), [inside])
+        self.assertEqual(recent_casts(), [inside, outside])
+
+    def test_attention_lists_what_needs_a_tech_worst_first(self):
+        from .home_board import attention
+        auto = WinchOperator.automatic()
+        self.cast(date(2026, 12, 11), startoperator=auto, endoperator=auto)  # to fill in
+        self.cast(date(2026, 12, 12), flagforreview=True, cast_id='CTD002')
+        wire = Wire.objects.create(nsfid='WP-1', status=True)
+        Lubrication.objects.create(wire=wire, date=date(2025, 6, 1))  # a year and more ago
+        with patch('wwdb.home_board.record_check_counts', return_value={'cast_problems': 2}):
+            items = attention(self.cruise, today=date(2026, 12, 12))
+            texts = [item.text for item in items]
+            self.assertIn('1 automatic cast to fill in (cast ID, operators or deployment type)', texts)
+            self.assertIn('1 cast flagged for review this cruise', texts)
+            self.assertTrue(any(t.startswith('Lubrication overdue: WP-1') for t in texts))
+            self.assertIn('Record checks: 2 casts credited to the wrong tension member', texts)
+            # Danger first
+            levels = [item.level for item in items]
+            self.assertEqual(levels, sorted(levels, key=lambda level: level != 'danger'))
+            # A service down, or the logger stopped, comes first of all
+            first = attention(self.cruise, inactive_services=('MySQL',), today=date(2026, 12, 12))[0]
+            self.assertEqual((first.text, first.url), ('Not running: MySQL', reverse('servicestatus')))
+            first = attention(self.cruise, logger_running=False, today=date(2026, 12, 12))[0]
+            self.assertEqual(first.url, reverse('logging_status'))
+
+    def test_home_page_and_its_panels_are_public(self):
+        response = self.client.get(reverse('home_panels'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Needs attention')
+        self.assertContains(response, 'Latest casts')
+
+    def test_display_view_is_for_a_monitor(self):
+        plain = self.client.get(reverse('home')).content.decode()
+        kiosk = self.client.get(reverse('home'), {'display': 1}).content.decode()
+        self.assertNotIn('navigator.wakeLock', plain)
+        self.assertIn('navigator.wakeLock', kiosk)
+        self.assertRegex(kiosk, r'<body class="[^"]*\bkiosk\b')
+        self.assertNotRegex(plain, r'<body class="[^"]*\bkiosk\b')
+
+
+class LiveCardsTests(TestCase):
+    """Live: a card per winch, each of which can be minimized (remembered in the browser)."""
+
+    def test_live_page_cards_can_be_minimized(self):
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        winch = Winch.objects.create(name='Winch 1', status=True)
+        UDPStream.objects.create(winch=winch, port=50001, enabled=True)
+        page = self.client.get(reverse('live_dashboard')).content.decode()
+        self.assertIn(f'id="winch-{winch.pk}"', page)
+        self.assertIn('live-toggle', page)
+        self.assertIn("'wirelog.live.minimized'", page)
+
+
+class ChangeStateTests(TestCase):
+    """One Change state dialog for tension members, sheaves and load cells (action=change):
+    the State chosen decides the move, and asks only for what that state needs."""
+
+    def setUp(self):
+        from .models import LoadCell
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.winch = Winch.objects.create(name='Spare Winch')
+        self.wire = Wire.objects.create(nsfid='0043')
+        self.sheave = Sheave.objects.create(name='Block', tread_diameter=24)
+        self.cell = LoadCell.objects.create(name='Pin')
+
+    def wire_change(self, **data):
+        url = reverse('wirelocationadd') + f'?wire={self.wire.pk}&action=change'
+        return self.client.post(url, {'date': '2026-12-05', 'operator': op(), 'wireid': self.wire.pk, **data})
+
+    def test_pages_have_one_change_state_button(self):
+        for name, pk, query in (('wiredetail', self.wire.pk, f'?wire={self.wire.pk}&amp;action=change'),
+                                ('sheavedetail', self.sheave.pk, f'?sheave={self.sheave.pk}&amp;action=change'),
+                                ('loadcelldetail', self.cell.pk, f'?load_cell={self.cell.pk}&amp;action=change')):
+            with self.subTest(name):
+                page = self.client.get(reverse(name, args=[pk])).content.decode()
+                self.assertIn(query, page)
+                self.assertIn('Change state</button>', page)
+                for old in ('Take out', 'Put on a winch', 'Storage drum</button>'):
+                    self.assertNotIn(old, page)
+
+    def test_the_dialog_offers_every_state(self):
+        form = self.client.get(reverse('wirelocationadd') + f'?wire={self.wire.pk}&action=change').context['form']
+        self.assertEqual([value for value, _ in form.fields['state'].choices if value],
+                         ['in_use', 'not_in_use', 'shore_side', 'out_for_service', 'retired'])
+        self.assertEqual(form.fields['winch'].show_when, 'state=in_use')
+
+    def test_tension_member_states(self):
+        # In use needs a winch
+        response = self.wire_change(state='in_use')
+        self.assertFormError(response.context['form'], 'winch', 'Choose where it goes.')
+        self.assertEqual(self.wire_change(state='in_use', winch=self.winch.pk).status_code, 302)
+        self.assertEqual(self.wire.active_winch, self.winch)
+        # Out for service needs who sent it
+        response = self.wire_change(state='out_for_service', winch=self.winch.pk)
+        self.assertTrue(response.context['form'].has_error('sent_by'))
+        # Into storage, a winch left in the hidden field is dropped
+        self.assertEqual(self.wire_change(date='2026-12-06', state='shore_side', winch=self.winch.pk).status_code, 302)
+        self.assertIsNone(self.wire.active_winch)
+        self.assertEqual(self.wire.state.code, 'shore_side')
+        self.assertEqual(self.wire_change(date='2026-12-07', state='retired').status_code, 302)
+        self.assertTrue(self.wire.state.is_retired)
+        # A retired one has no Change state
+        page = self.client.get(reverse('wiredetail', args=[self.wire.pk])).content.decode()
+        self.assertNotIn('action=change', page)
+
+    def test_sheave_and_load_cell_states(self):
+        url = reverse('sheavemove_add') + f'?sheave={self.sheave.pk}&action=change'
+        response = self.client.post(url, {'date': '2026-12-05', 'sheave': self.sheave.pk, 'state': 'in_use'})
+        self.assertTrue(response.context['form'].has_error('winch'))
+        self.assertEqual(self.client.post(url, {'date': '2026-12-05', 'sheave': self.sheave.pk, 'state': 'in_use',
+                                                'winch': self.winch.pk, 'position': 1}).status_code, 302)
+        self.assertEqual(self.sheave.state.code, 'in_use')
+        url = reverse('loadcellmove_add') + f'?load_cell={self.cell.pk}&action=change'
+        response = self.client.post(url, {'date': '2026-12-05', 'load_cell': self.cell.pk, 'state': 'in_use'})
+        self.assertTrue(response.context['form'].has_error('place'))
+        self.assertEqual(self.client.post(url, {'date': '2026-12-05', 'load_cell': self.cell.pk,
+                                                'state': 'shore_side'}).status_code, 302)
+        self.assertEqual(self.cell.state.code, 'shore_side')
+
+
+class MaintenanceRecordPageTests(TestCase):
+    """Maintenance lists: the date opens the record's page (maintenance/recorddetail.html),
+    with every field labelled, Edit in its Details header and Delete at the top for admins."""
+
+    def setUp(self):
+        from .models import CutbackRetermination
+        self.admin = User.objects.create_superuser('admin', password='x')
+        self.client.force_login(self.admin)
+        self.winch = Winch.objects.create(name='CTD Winch')
+        self.wire = Wire.objects.create(nsfid='0043')
+        self.cut = CutbackRetermination.objects.create(wire=self.wire, date=date(2026, 12, 1), wetendtag=8000,
+                                                       notes='Routine')
+        self.test = Breaktest.objects.create(wire=self.wire, date=date(2026, 12, 2), testedbreakingload=20000)
+        self.lube = Lubrication.objects.create(wire=self.wire, date=date(2026, 12, 3), lubelength=500)
+        self.first = WireLocation.objects.create(wireid=self.wire, date=date(2026, 12, 1), winch=self.winch)
+        self.last = WireLocation.objects.create(wireid=self.wire, date=date(2026, 12, 4), state='shore_side')
+
+    def test_lists_link_the_date_and_the_names(self):
+        wire_page = reverse('wiredetail', args=[self.wire.pk])
+        for listing, detail, pk in (('cutbackreterminationlist', 'cutbackreterminationdetail', self.cut.pk),
+                                    ('breaktestlist', 'breaktestdetail', self.test.pk),
+                                    ('lubricationlist', 'lubricationdetail', self.lube.pk),
+                                    ('wirelocationlist', 'wirelocationdetail', self.last.pk)):
+            with self.subTest(listing):
+                page = self.client.get(reverse(listing)).content.decode()
+                self.assertIn(f'<a href="{reverse(detail, args=[pk])}">', page)
+                self.assertIn(f'<a href="{wire_page}">0043</a>', page)
+                self.assertNotIn('Actions</th>', page)
+        transfers = self.client.get(reverse('wirelocationlist')).content.decode()
+        self.assertIn(f'<a href="{reverse("winchdetail", args=[self.winch.pk])}">', transfers)  # From
+        self.assertIn('First transfer', transfers)
+
+    def test_record_pages(self):
+        for detail, edit, delete, pk, shown in (
+                ('cutbackreterminationdetail', 'cutbackreterminationedit', 'cutbackreterminationdelete', self.cut.pk, '8000 m'),
+                ('breaktestdetail', 'breaktestedit', 'breaktestdelete', self.test.pk, '20000 lbf'),
+                ('lubricationdetail', 'lubricationedit', 'lubricationdelete', self.lube.pk, '500 m')):
+            with self.subTest(detail):
+                page = self.client.get(reverse(detail, args=[pk])).content.decode()
+                self.assertIn(shown, page)
+                self.assertIn(f'data-form-url="{reverse(edit, args=[pk])}"', page)
+                self.assertIn(f'data-url="{reverse(delete, args=[pk])}"', page)
+                details = page[page.index('>Details</h2>'):]
+                self.assertIn('data-form-url', details[:400])  # Edit in the Details header
+
+    def test_only_the_latest_transfer_can_be_undone(self):
+        latest = self.client.get(reverse('wirelocationdetail', args=[self.last.pk])).content.decode()
+        self.assertIn(reverse('wirelocationdelete', args=[self.last.pk]), latest)
+        self.assertIn('Undo this transfer?', latest)
+        earlier = self.client.get(reverse('wirelocationdetail', args=[self.first.pk])).content.decode()
+        self.assertNotIn(reverse('wirelocationdelete', args=[self.first.pk]), earlier)
+        self.assertIn('Only the latest move can be undone', earlier)  # why not
+        self.assertIn('Nowhere (its first transfer)', earlier)
+
+    def test_operators_see_the_page_without_delete(self):
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        page = self.client.get(reverse('breaktestdetail', args=[self.test.pk])).content.decode()
+        self.assertNotIn(reverse('breaktestdelete', args=[self.test.pk]), page)
+        self.assertIn(reverse('breaktestedit', args=[self.test.pk]), page)
+
+    def test_calibration_page_has_delete(self):
+        from .models import Calibration
+        cal = Calibration.objects.create(date=date(2026, 12, 1))
+        page = self.client.get(reverse('calibrationdetail', args=[cal.pk])).content.decode()
+        self.assertIn(f'data-url="{reverse("calibrationdelete", args=[cal.pk])}"', page)
+        self.assertEqual(self.client.post(reverse('calibrationdelete', args=[cal.pk])).status_code, 302)
+        self.assertFalse(Calibration.objects.filter(pk=cal.pk).exists())
+
+
+class EditDialogDeleteTests(TestCase):
+    """Shallow lists and move rows: the name or date opens the edit dialog, whose footer has
+    Delete (or Undo, for the latest move) for admins (data-delete-url; static/js/edit-modal.js)."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+
+    def test_the_dialog_has_a_delete_button(self):
+        page = self.client.get(reverse('home')).content.decode()
+        self.assertIn('id="editModalDelete" hidden', page)
+        self.assertIn('id="editModalDeleteLabel"', page)
+        script = (Path(__file__).resolve().parent.parent / 'static' / 'js' / 'edit-modal.js').read_text()
+        self.assertIn('dataset.deleteUrl', script)
+        self.assertIn('dataset.deleteLabel', script)
+
+    def test_setup_lists_open_the_dialog(self):
+        from .models import TerminationType
+        pat = WinchOperator.objects.create(name='Pat', status=True)
+        wench = WinchOperator.automatic()
+        net = DeploymentType.objects.create(name='Bongo Net', status=False)
+        mech = TerminationType.objects.create(name='Mechanical')
+        for listing, edit, delete, pk in (('operatorlist', 'operatortableedit', 'operatortabledelete', pat.pk),
+                                          ('deploymentlist', 'deploymenttableedit', 'deploymenttabledelete', net.pk),
+                                          ('terminationtypelist', 'terminationtypeedit', 'terminationtypedelete', mech.pk)):
+            with self.subTest(listing):
+                page = self.client.get(reverse(listing)).content.decode()
+                self.assertIn(f'data-form-url="{reverse(edit, args=[pk])}"', page)
+                self.assertIn(f'data-delete-url="{reverse(delete, args=[pk])}"', page)
+                self.assertNotIn('Actions</th>', page)
+        operators = self.client.get(reverse('operatorlist')).content.decode()
+        self.assertNotIn(reverse('operatortabledelete', args=[wench.pk]), operators)
+        self.assertIn('<span class="badge badge-success">Active</span>', operators)
+        self.assertIn('<span class="badge badge-secondary">Inactive</span>',
+                      self.client.get(reverse('deploymentlist')).content.decode())
+
+    def test_deleting_from_the_dialog_refuses_what_is_in_use(self):
+        pat = WinchOperator.objects.create(name='Pat', status=True)
+        Cast.objects.create(winch=Winch.objects.create(name='W'), startdate=datetime(2026, 12, 1, 10), startoperator=pat)
+        response = self.client.post(reverse('operatortabledelete', args=[pat.pk]))
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('cannot be deleted', response.json()['message'])
+        unused = WinchOperator.objects.create(name='Sam', status=True)
+        self.assertEqual(self.client.post(reverse('operatortabledelete', args=[unused.pk])).status_code, 200)
+
+    def test_move_rows_offer_undo_on_the_latest_only(self):
+        winch = Winch.objects.create(name='CTD Winch')
+        block = Sheave.objects.create(name='Block', tread_diameter=24)
+        older = SheaveMove.objects.create(sheave=block, winch=winch, position=1, date=date(2026, 6, 1))
+        latest = SheaveMove.objects.create(sheave=block, date=date(2026, 12, 1), state='not_in_use')
+        page = self.client.get(reverse('sheavedetail', args=[block.pk])).content.decode()
+        self.assertIn(reverse('sheavemove_edit', args=[older.pk]), page)
+        self.assertIn(f'data-delete-url="{reverse("sheavemove_delete", args=[latest.pk])}" data-delete-label="Undo"', page)
+        self.assertNotIn(reverse('sheavemove_delete', args=[older.pk]), page)
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        page = self.client.get(reverse('sheavedetail', args=[block.pk])).content.decode()
+        self.assertNotIn(reverse('sheavemove_edit', args=[older.pk]), page)
+
+    def test_winch_streams_and_state_history_open_the_dialog(self):
+        from .models import WinchMove
+        winch = Winch.objects.create(name='CTD Winch')
+        stream = UDPStream.objects.create(winch=winch, port=50001, enabled=True)
+        move = WinchMove.objects.create(winch=winch, date=date(2026, 12, 1), state='not_in_use')
+        page = self.client.get(reverse('winchdetail', args=[winch.pk])).content.decode()
+        self.assertIn(f'data-delete-url="{reverse("udpstream_delete", args=[stream.pk])}"', page)
+        self.assertIn(f'data-delete-url="{reverse("winchmove_delete", args=[move.pk])}" data-delete-label="Undo"', page)
+        self.assertNotIn('row-actions', page)
+
+
+class WireTypePageTests(TestCase):
+    """Setup › Wire types: the name opens the wire type's page, which lists its tension
+    members; one in use can't be deleted."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.rope = WireRopeData.objects.create(name='322 EM', cabletype='electro-mechanical', nominalbreakingload=12000)
+        self.wire = Wire.objects.create(nsfid='0043', wirerope=self.rope)
+
+    def test_list_and_page(self):
+        page_url = reverse('wireropedetail', args=[self.rope.pk])
+        listing = self.client.get(reverse('wireropedatalist')).content.decode()
+        self.assertIn(f'<a href="{page_url}">322 EM</a>', listing)
+        self.assertIn('Electro-mechanical', listing)
+        page = self.client.get(page_url).content.decode()
+        self.assertIn('12000 lbf', page)
+        self.assertIn(f'<a href="{reverse("wiredetail", args=[self.wire.pk])}">0043</a>', page)
+        self.assertIn(f'data-form-url="{reverse("wireropedataedit", args=[self.rope.pk])}"', page)
+        # Tension members link to their wire type
+        self.assertIn(page_url, self.client.get(reverse('wiredetail', args=[self.wire.pk])).content.decode())
+        self.assertIn(page_url, self.client.get(reverse('wirelist')).content.decode())
+
+    def test_missing_cable_type_is_flagged(self):
+        bare = WireRopeData.objects.create(name='Unknown')
+        self.assertContains(self.client.get(reverse('wireropedetail', args=[bare.pk])),
+                            "RVSS Appendix A's tables can't be chosen")
+
+    def test_in_use_is_refused(self):
+        response = self.client.post(reverse('wireropedatadelete', args=[self.rope.pk]))
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(WireRopeData.objects.filter(pk=self.rope.pk).exists())
+        spare = WireRopeData.objects.create(name='Spare')
+        self.assertEqual(self.client.post(reverse('wireropedatadelete', args=[spare.pk])).status_code, 200)
+        self.assertFalse(WireRopeData.objects.filter(pk=spare.pk).exists())
+
+
+class ReportTabsTests(TestCase):
+    """Reports: each tab's Download PDF beside its heading, the columns that fit, and links."""
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        self.winch = Winch.objects.create(name='CTD Winch')
+        self.wire = Wire.objects.create(nsfid='0043', status=True)
+        WireLocation.objects.create(wireid=self.wire, date=date(2026, 12, 1), winch=self.winch)
+        self.test = Breaktest.objects.create(wire=self.wire, date=date(2026, 12, 2), testedbreakingload=20000)
+        self.lube = Lubrication.objects.create(wire=self.wire, date=date.today() - timedelta(days=30))
+
+    def test_safe_working_tensions_links(self):
+        page = self.client.get(reverse('safeworkingtensions')).content.decode()
+        self.assertIn(f'<a href="{reverse("winchdetail", args=[self.winch.pk])}">CTD Winch</a>', page)
+        self.assertIn(f'<a href="{reverse("wiredetail", args=[self.wire.pk])}">0043</a>', page)
+        self.assertIn(f'href="{reverse("safeworkingtensions_file")}">', page)
+
+    def test_since_last_break_test_columns(self):
+        page = self.client.get(reverse('since_last_break_test')).content.decode()
+        headers = re.findall(r'<th>([^<]+)</th>', page)
+        self.assertEqual(headers, ['Tension member', 'Last break test', 'Casts', 'Hours', 'Deepest payout (m)',
+                                   'Highest tension (lbs)', 'Lowest factor of safety', 'Factor of safety'])
+        self.assertIn(f'<a href="{reverse("breaktestdetail", args=[self.test.pk])}">2026-12-02</a>', page)
+        self.assertIn('wrap-headers', page)
+
+    def test_maintenance_due_links_and_pdf(self):
+        page = self.client.get(reverse('maintenance_due')).content.decode()
+        self.assertIn(f'<a href="{reverse("lubricationdetail", args=[self.lube.pk])}">', page)
+        self.assertIn(f'<a href="{reverse("breaktestdetail", args=[self.test.pk])}">', page)
+        self.assertIn('?format=pdf">', page)
+        pdf = self.client.get(reverse('maintenance_due'), {'format': 'pdf'})
+        self.assertEqual(pdf['Content-Type'], 'application/pdf')
+        self.assertTrue(pdf.content.startswith(b'%PDF'))
+
+    def test_pdf_cells_on_one_line(self):
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        from .report_files import fitted_widths, page_layout
+        lay = page_layout()
+        columns, rows = ['Status', 'Notes'], [['Overdue 105 days', 'Every 24 months']]
+        words = fitted_widths(lay, columns, rows)
+        whole = fitted_widths(lay, columns, rows, whole_cells=True)
+        self.assertGreater(whole[0], words[0])
+        self.assertGreaterEqual(whole[0], stringWidth('Overdue 105 days', lay.font, lay.cell.fontSize))
+        self.assertAlmostEqual(sum(whole), lay.frame_width)
+
+
+class SystemStatusTests(TestCase):
+    """System: whether the logger and the containers are running, from the status files their
+    writers keep fresh; unknown or stopped once a file goes stale (STATUS_STALE_SECONDS)."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        self.json = json
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / 'persistent').mkdir()
+        self.winch = Winch.objects.create(name='CTD Winch')
+        UDPStream.objects.create(winch=self.winch, port=50001, enabled=True)
+        settings = override_settings(BASE_DIR=self.dir)
+        settings.enable()
+        self.addCleanup(settings.disable)
+
+    def write(self, name, data):
+        (self.dir / 'persistent' / name).write_text(self.json.dumps(data))
+
+    def logger(self, age_seconds):
+        now = datetime.now()
+        when = (now - timedelta(seconds=age_seconds)).isoformat()
+        self.write('logging_status.json', {'updated_at': when, 'streams': [
+            {'winch_id': self.winch.pk, 'port': 50001, 'listening': True,
+             'last_received': (now - timedelta(seconds=4)).isoformat(),
+             'last_written': (now - timedelta(seconds=90)).isoformat()}]})
+
+    def host(self, age_seconds, **running):
+        from datetime import timezone as utc_zone
+        when = (datetime.now(utc_zone.utc) - timedelta(seconds=age_seconds)).isoformat()
+        self.write('host_service_status.json', {'updated_at': when, 'services': running,
+                                                'logs': {'web': 'line one\nline two'}})
+
+    def test_status_age_reads_both_kinds_of_time(self):
+        from datetime import timezone as utc_zone
+        from .views import status_age
+        self.assertLess(status_age(datetime.now().isoformat()), 2)  # the logger's: local, no zone
+        self.assertLess(status_age(datetime.now(utc_zone.utc).isoformat()), 2)  # the host's: UTC
+        self.assertIsNone(status_age(None))
+        self.assertIsNone(status_age('not a time'))
+
+    def test_format_age(self):
+        from .views import format_age
+        self.assertEqual([format_age(s) for s in (0, 1, 59, 60, 61, 120, 3600, 7300)],
+                         ['0 seconds ago', '1 second ago', '59 seconds ago', '1 minute ago', '1 minute ago',
+                          '2 minutes ago', '1 hour ago', '2 hours ago'])
+
+    def test_logging_status(self):
+        self.logger(age_seconds=1)
+        page = self.client.get(reverse('logging_status')).content.decode()
+        self.assertIn('<span class="badge badge-success">Running</span>', page)
+        self.assertIn('<span class="badge badge-success">Listening</span>', page)
+        self.assertIn('4 seconds ago', page)
+        self.assertIn('stored 1 minute ago', page)
+        self.assertIn(f'<a href="{reverse("winchdetail", args=[self.winch.pk])}">CTD Winch</a>', page)
+        self.assertEqual(re.findall(r'<th[^>]*>([^<]+)</th>', page),
+                         ['Winch', 'Stream', 'Listener', 'Last packet', 'Display clock', 'Problems'])
+        self.logger(age_seconds=60)  # stopped
+        page = self.client.get(reverse('logging_status')).content.decode()
+        self.assertIn('<span class="badge badge-danger">Stopped</span>', page)
+        self.assertNotIn('>Listening</span>', page)
+
+    def test_service_status(self):
+        self.logger(age_seconds=1)
+        self.host(age_seconds=2, mysql=True, web=True, logger=True)
+        page = self.client.get(reverse('servicestatus')).content.decode()
+        self.assertEqual(page.count('Running'), 3)
+        self.assertNotIn('Status unknown', page)
+        self.assertIn('line one\nline two', page)
+        # The logger's own report gone stale: stopped, whatever the host says
+        self.logger(age_seconds=60)
+        self.assertIn('Stopped', self.client.get(reverse('servicestatus')).content.decode())
+        # The host's report stale: unknown, never its last word
+        self.host(age_seconds=120, mysql=True, web=True, logger=True)
+        page = self.client.get(reverse('servicestatus')).content.decode()
+        self.assertIn('Status unknown', page)
+        self.assertEqual(page.count('Unknown'), 3)
+        self.assertNotIn('Running', page)
+        # No report at all
+        (self.dir / 'persistent' / 'host_service_status.json').unlink()
+        self.assertIn("There's no status report from the host",
+                      self.client.get(reverse('servicestatus')).content.decode().replace('&#x27;', "'"))
+
+    def test_old_address_redirects(self):
+        self.assertRedirects(self.client.get('/wwdb/reports/servicestatus/'), reverse('servicestatus'),
+                             fetch_redirect_response=False)
+
+
+class CastPageEquipmentTests(TestCase):
+    """The cast page links the equipment that measured it: the load cell, its calibration and
+    the sheave train."""
+
+    def test_links(self):
+        from .models import Calibration, LoadCell, LoadCellMove
+        self.client.force_login(User.objects.create_user('operator', password='x'))
+        winch = Winch.objects.create(name='CTD Winch')
+        block = Sheave.objects.create(name='Block', tread_diameter=24)
+        SheaveMove.objects.create(sheave=block, winch=winch, position=1, date=date(2026, 6, 1))
+        pin = LoadCell.objects.create(name='Pin')
+        LoadCellMove.objects.create(load_cell=pin, sheave=block, date=date(2026, 6, 1))
+        cal = Calibration.objects.create(load_cell=pin, winch=winch, date=date(2026, 6, 2))
+        cast = Cast.objects.create(winch=winch, startdate=datetime(2026, 12, 1, 10))
+        page = self.client.get(reverse('castdetail', args=[cast.pk])).content.decode()
+        for name, pk in (('loadcelldetail', pin.pk), ('sheavedetail', block.pk), ('calibrationdetail', cal.pk),
+                         ('winchdetail', winch.pk)):
+            self.assertIn(reverse(name, args=[pk]), page)
+        self.assertIn('Sheave train', page)
+
+
+class ConformityTests(SimpleTestCase):
+    """What the UI rework settled, checked where it's easy to slip back."""
+
+    root = Path(__file__).resolve().parent.parent
+
+    def test_buttons(self):
+        base = (self.root / 'wwdb' / 'templates' / 'wwdb' / 'base.html').read_text()
+        self.assertRegex(base, r'''href="\{% url 'caststart' %\}" class="btn btn-success btn-sm"''')  # green
+        add = (self.root / 'wwdb' / 'templates' / 'wwdb' / 'includes' / 'add_button.html').read_text()
+        self.assertIn('btn btn-outline-primary', add)
+        self.assertIn('bi-plus-lg', add)
+        self.assertFalse((self.root / 'wwdb' / 'templates' / 'wwdb' / 'includes' / 'row_actions.html').exists())
+
+    def test_date_pickers_open_from_the_box(self):
+        base = (self.root / 'wwdb' / 'templates' / 'wwdb' / 'base.html').read_text()
+        self.assertIn('window.dbdpOptions = { allowInputToggle: true };', base)
+        self.assertIn("closest('.dbdp')", base)
+        # The stale copies that broke the pickers in Firefox, and Django's admin files, stay out
+        self.assertFalse((self.root / 'static' / 'bootstrap_datepicker_plus').exists())
+        self.assertFalse((self.root / 'static' / 'admin').exists())

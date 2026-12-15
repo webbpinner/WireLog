@@ -121,7 +121,7 @@ def attention(cruise=None, inactive_services=(), logger_running=True, today=None
         .select_related('startoperator', 'endoperator', 'deploymenttype') if not cast.is_open and cast.missing_details]
     if incomplete:
         items.append(Attention('warning', f'{plural(len(incomplete), "automatic cast")} '
-                               'to fill in (operator or deployment type)', reverse('castreport')))
+                               'to fill in (cast ID, operators or deployment type)', reverse('castreport')))
     if cruise is not None:
         flagged = cruise_casts(cruise).filter(flagforreview=True).count()
         if flagged:
