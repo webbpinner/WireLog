@@ -403,11 +403,12 @@ class Cast(models.Model):
 
     @property
     def missing_details(self):
-        """What an automatic cast still needs from an operator, e.g. ['start operator',
-        'deployment type']: empty once filled in, or for a cast run by hand."""
+        """What an automatic cast still needs from an operator, e.g. ['cast ID', 'start operator',
+        'deployment type']: empty once filled in, or for a cast run by hand (whose cast ID
+        is optional)."""
         if not self.automatic:
             return []
-        missing = []
+        missing = [] if (self.cast_id or '').strip() else ['cast ID']
         if self.startoperator is None or self.startoperator.is_automatic:
             missing.append('start operator')
         if not self.is_open and (self.endoperator is None or self.endoperator.is_automatic):

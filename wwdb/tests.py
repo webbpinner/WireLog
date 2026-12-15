@@ -4259,7 +4259,7 @@ class AutoCastsTests(TestCase):
         self.assertTrue(cast.startoperator.is_automatic)
         self.assertEqual(cast.deploymenttype, ctd)
         self.assertTrue(cast.automatic)
-        self.assertEqual(cast.missing_details, ['start operator'])
+        self.assertEqual(cast.missing_details, ['cast ID', 'start operator'])
         # A cast is open: no second one
         self.assertIsNone(start_cast(self.winch.pk, self.T0))
 
@@ -4270,6 +4270,8 @@ class AutoCastsTests(TestCase):
         self.assertEqual(ended.pk, cast.pk)
         self.assertEqual(ended.enddate, self.T0 + timedelta(minutes=20))
         self.assertTrue(ended.endoperator.is_automatic)
+        self.assertEqual(ended.missing_details, ['cast ID', 'start operator', 'end operator'])
+        ended.cast_id = 'CTD001'
         self.assertEqual(ended.missing_details, ['start operator', 'end operator'])
         self.assertIsNone(end_cast(self.winch.pk, self.T0 + timedelta(minutes=30)))
 
