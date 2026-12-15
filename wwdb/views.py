@@ -42,6 +42,7 @@ from dateutil import parser
 from django.db import transaction
 
 from wwdb import equipment_history
+from wwdb.equipment_state import OUT_FOR_SERVICE
 from django.utils import timezone
 from django.contrib.auth.decorators import login_not_required, user_passes_test
 from django.conf import settings
@@ -1264,7 +1265,6 @@ def wirelocationlist(request):
 
     context = {
         'wirelocations': wirelocations,
-        'undoable': undoable(wirelocations, lambda move: move.wireid_id),
         'state_url': reverse('wirelocationadd') + '?action=change',
         }
 
@@ -1326,6 +1326,102 @@ def wirelocationdelete(request, id):
         )
     move = get_object_or_404(WireLocation, pk=id)
     return undo_move(move)
+
+
+def record_page(request, record, *, title, list_name, list_label, rows, edit_name, edit_title,
+                delete_name, delete_message, delete_mode=None, can_delete=True, delete_note=''):
+    """A maintenance record's page (maintenance/recorddetail.html): its details, with Edit and
+    Delete at the top, as on the equipment pages. rows: (label, value, link or None)."""
+    return render(request, 'wwdb/maintenance/recorddetail.html', {
+        'title': title,
+        'crumb': record.date.isoformat() if record.date else 'No date',
+        'list_url': reverse(list_name), 'list_label': list_label,
+        'rows': rows,
+        'edit_url': reverse(edit_name, args=[record.pk]), 'edit_title': edit_title,
+        'delete_url': reverse(delete_name, args=[record.pk]) if can_delete else None,
+        'delete_message': delete_message, 'delete_mode': delete_mode, 'delete_note': delete_note,
+    })
+
+
+def wire_link(wire):
+    """A tension member as a details row's value and link."""
+    return (str(wire), reverse('wiredetail', args=[wire.pk])) if wire else ('', None)
+
+
+def winch_link(winch):
+    return (str(winch), reverse('winchdetail', args=[winch.pk])) if winch else ('', None)
+
+
+def cutbackreterminationdetail(request, pk):
+    cut = get_object_or_404(CutbackRetermination.objects.select_related('wire', 'terminationtype'), pk=pk)
+    return record_page(
+        request, cut, title=f'{cut.get_end_display()} cutback {cut.date or ""}'.strip(),
+        list_name='cutbackreterminationlist', list_label='Cutbacks/reterminations',
+        rows=[('Date', cut.date, None), ('Tension member', *wire_link(cut.wire)),
+              ('Operator', cut.operator, None), ('End cut', cut.get_end_display(), None),
+              ('Wet end tag', f'{cut.wetendtag} m' if cut.wetendtag is not None else '', None),
+              ('Dry end tag', f'{cut.dryendtag} m' if cut.dryendtag is not None else '', None),
+              ('Length after', f'{cut.lengthaftercutback} m' if cut.lengthaftercutback is not None else '', None),
+              ('Termination', cut.terminationtype or '', None),
+              ('Resets the cast count', 'Yes' if cut.resets_cast_count else 'No', None),
+              ('Notes', cut.notes, None)],
+        edit_name='cutbackreterminationedit', edit_title='Edit cutback/retermination',
+        delete_name='cutbackreterminationdelete',
+        delete_message='Delete this cutback? The tension member\'s length and tags go back to the cutback before it.')
+
+
+def breaktestdetail(request, pk):
+    test = get_object_or_404(Breaktest.objects.select_related('wire'), pk=pk)
+    return record_page(
+        request, test, title=f'Break test {test.date or ""}'.strip(),
+        list_name='breaktestlist', list_label='Break tests',
+        rows=[('Date', test.date, None), ('Tension member', *wire_link(test.wire)),
+              ('Operator', test.operator, None),
+              ('Tested breaking load', f'{test.testedbreakingload} lbf' if test.testedbreakingload is not None else '', None),
+              ('Report', 'View PDF' if test.pdf_file else '', test.pdf_file.url if test.pdf_file else None),
+              ('Notes', test.notes, None)],
+        edit_name='breaktestedit', edit_title='Edit break test',
+        delete_name='breaktestdelete',
+        delete_message='Delete this break test? The tension member\'s breaking load goes back to the test before it.')
+
+
+def lubricationdetail(request, pk):
+    lube = get_object_or_404(Lubrication.objects.select_related('wire', 'lubricationtype'), pk=pk)
+    marks = (f'{lube.lubestartmetermark} to {lube.lubeendmetermark} m'
+             if lube.lubestartmetermark is not None and lube.lubeendmetermark is not None else '')
+    return record_page(
+        request, lube, title=f'Lubrication {lube.date or ""}'.strip(),
+        list_name='lubricationlist', list_label='Lubrications',
+        rows=[('Date', lube.date, None), ('Tension member', *wire_link(lube.wire)),
+              ('Operator', lube.operator, None), ('Lubrication type', lube.lubricationtype or '', None),
+              ('Meter marks', marks, None),
+              ('Length lubed', f'{lube.lubelength} m' if lube.lubelength is not None else '', None),
+              ('Notes', lube.notes, None)],
+        edit_name='lubricationedit', edit_title='Edit lubrication',
+        delete_name='lubricationdelete',
+        delete_message='Delete this lubrication? When the tension member is next due goes back to the one before it.')
+
+
+def wirelocationdetail(request, pk):
+    """A transfer: a tension member move. Only the latest move can be undone (equipment_history)."""
+    move = get_object_or_404(WireLocation.objects.select_related('wireid', 'winch', 'enteredby'), pk=pk)
+    previous = WireLocation.with_previous([move])[0].previous
+    refusal = equipment_history.undo_refusal(move, move.histories())
+    rows = [('Date', move.date, None), ('Tension member', *wire_link(move.wireid)),
+            ('Operator', move.operator, None),
+            ('From', *(winch_link(previous.winch) if previous and previous.winch_id
+                       else (previous.place if previous else 'Nowhere (its first transfer)', None))),
+            ('To', *(winch_link(move.winch) if move.winch_id else (move.place, None)))]
+    if move.state == OUT_FOR_SERVICE:
+        rows += [('Sent by', move.sent_by, None), ('Expected back', move.expected_return, None)]
+    rows += [('Entered by', move.enteredby or '', None), ('Notes', move.notes, None)]
+    return record_page(
+        request, move, title=f'Transfer {move.date or ""}'.strip(),
+        list_name='wirelocationlist', list_label='Transfers', rows=rows,
+        edit_name='wirelocationedit', edit_title='Edit transfer',
+        delete_name='wirelocationdelete', delete_mode='ajax', can_delete=not refusal,
+        delete_message='Undo this transfer? Record it again if it was right.',
+        delete_note=refusal if refusal and request.user.is_superuser else '')
 
 
 def undo_move(move):

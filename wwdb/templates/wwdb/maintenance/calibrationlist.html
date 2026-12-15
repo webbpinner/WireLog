@@ -14,30 +14,22 @@
             <th>Winch</th>
             <th>Operator</th>
             <th>Notes</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     <tbody>
     {% for calibration in calibrations %}
     <tr>
         {# Y-m-d sorts correctly as text; the table sorts newest first. #}
-        <td>{{ calibration.date|date:"Y-m-d" }}</td>
-        <td>{{ calibration.wire|default:"" }}</td>
-        <td>{{ calibration.winch|default:"" }}</td>
+        <td><a href="{% url 'calibrationdetail' calibration.pk %}">{{ calibration.date|date:"Y-m-d"|default:"No date" }}</a></td>
+        <td>{% if calibration.wire %}<a href="{% url 'wiredetail' calibration.wire.pk %}">{{ calibration.wire }}</a>{% endif %}</td>
+        <td>{% if calibration.winch %}<a href="{% url 'winchdetail' calibration.winch.pk %}">{{ calibration.winch }}</a>{% endif %}</td>
         <td>{{ calibration.operator|default:"" }}</td>
         <td>{{ calibration.notes|default:""|linebreaksbr }}</td>
-        <td class="actions-col">
-            {# Edit opens the calibration's page; its buttons edit the details and readings. #}
-            {% url 'calibrationdetail' calibration.pk as edit_link %}
-            {% url 'calibrationdelete' calibration.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit calibration" description=calibration.date|date:"Y-m-d" %}
-        </td>
     </tr>
     {% endfor %}
     </tbody>
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an administrator to delete a calibration." %}
 
 <script>
 $(function () {

@@ -17,16 +17,15 @@
             <th>Tested Breaking Load</th>
             <th>Notes</th>
             <th>Breaktest Report</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     {% for breaktest in break_test %}
     <tr>
-        <td>{{ breaktest.format_date }}</td>
-        <td>{{ breaktest.wire }}</td>
+        <td><a href="{% url 'breaktestdetail' breaktest.pk %}">{{ breaktest.format_date|default:"No date" }}</a></td>
+        <td>{% if breaktest.wire %}<a href="{% url 'wiredetail' breaktest.wire.pk %}">{{ breaktest.wire }}</a>{% endif %}</td>
         <td>{{ breaktest.operator|default:"" }}</td>
         <td>{{ breaktest.testedbreakingload }}</td>
-        <td>{{ breaktest.notes }}</td>
+        <td>{{ breaktest.notes|default:"" }}</td>
         <td>
             {% if breaktest.pdf_file %}
             <a href="{{ breaktest.pdf_file.url }}" target="_blank">View PDF</a>
@@ -34,16 +33,10 @@
                 --
             {% endif %}
         </td>
-        <td class="actions-col">
-            {% url 'breaktestedit' breaktest.pk as edit_url %}
-            {% url 'breaktestdelete' breaktest.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit break test" description=breaktest.format_date %}
-        </td>
     </tr>
     {% endfor %}
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this break test." %}
 
 <script>
 $(function () {

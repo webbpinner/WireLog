@@ -17,27 +17,20 @@
             <th>Lubrication type</th>
             <th>Length lubed (m)</th>
             <th>Notes</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     {% for lubrication in lubrication %}
     <tr>
-        <td>{{ lubrication.format_date }}</td>
-        <td>{{ lubrication.wire }}</td>
+        <td><a href="{% url 'lubricationdetail' lubrication.pk %}">{{ lubrication.format_date|default:"No date" }}</a></td>
+        <td>{% if lubrication.wire %}<a href="{% url 'wiredetail' lubrication.wire.pk %}">{{ lubrication.wire }}</a>{% endif %}</td>
         <td>{{ lubrication.operator|default:"" }}</td>
         <td>{{ lubrication.lubricationtype|default:"" }}</td>
         <td>{{ lubrication.lubelength|default_if_none:"" }}</td>
-        <td>{{ lubrication.notes }}</td>
-        <td class="actions-col">
-            {% url 'lubricationedit' lubrication.pk as edit_url %}
-            {% url 'lubricationdelete' lubrication.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit lubrication" description=lubrication.format_date %}
-        </td>
+        <td>{{ lubrication.notes|default:"" }}</td>
     </tr>
     {% endfor %}
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this lubrication event." %}
 
 <script>
 $(function () {

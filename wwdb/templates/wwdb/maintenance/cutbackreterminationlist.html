@@ -17,27 +17,20 @@
             <th>Cut end</th>
             <th>Length after cutback (m)</th>
             <th>Notes</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     {% for cutbackretermination in cutbacks_reterminations %}
     <tr>
-        <td>{{ cutbackretermination.format_date }}</td>
-        <td>{{ cutbackretermination.wire|default:"" }}</td>
+        <td><a href="{% url 'cutbackreterminationdetail' cutbackretermination.pk %}">{{ cutbackretermination.format_date|default:"No date" }}</a></td>
+        <td>{% if cutbackretermination.wire %}<a href="{% url 'wiredetail' cutbackretermination.wire.pk %}">{{ cutbackretermination.wire }}</a>{% endif %}</td>
         <td>{{ cutbackretermination.operator|default:"" }}</td>
         <td>{{ cutbackretermination.get_end_display }}</td>
         <td>{{ cutbackretermination.lengthaftercutback|default_if_none:"" }}</td>
         <td>{{ cutbackretermination.notes|default:"" }}</td>
-        <td class="actions-col">
-            {% url 'cutbackreterminationedit' cutbackretermination.pk as edit_url %}
-            {% url 'cutbackreterminationdelete' cutbackretermination.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit cutback/retermination" description=cutbackretermination.format_date %}
-        </td>
     </tr>
     {% endfor %}
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this cutback." %}
 
 <script>
 $(function () {

@@ -24,6 +24,14 @@ page.
     {% if out_of_tolerance %}
     <span class="badge badge-danger">{{ out_of_tolerance }} reading{{ out_of_tolerance|pluralize }} outside ±{{ calibration.tensionmonitoringaccuracy }}%</span>
     {% endif %}
+    {% if user.is_superuser %}
+    <div class="ml-auto d-flex" style="gap: 8px">
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'calibrationdelete' calibration.pk %}"
+                data-description="Calibration {{ calibration.date|date:'Y-m-d' }}" data-message="Delete this calibration and its readings?">
+            <i class="bi bi-trash" aria-hidden="true"></i> Delete
+        </button>
+    </div>
+    {% endif %}
 </div>
 
 <div class="row">
@@ -170,4 +178,5 @@ page.
     <p class="card-body text-muted mb-0">Needs at least two calibration verification readings at different loads.</p>
     {% endif %}
 </div>
+{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete a calibration." %}
 {% endblock %}

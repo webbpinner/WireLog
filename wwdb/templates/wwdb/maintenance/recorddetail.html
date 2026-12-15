@@ -1,0 +1,51 @@
+{% extends "wwdb/base.html" %}
+{% comment %}
+One maintenance record's page (views.record_page): a cutback or retermination, a break
+test, a lubrication or a transfer. Laid out like the equipment pages: Edit (the shared
+dialog) in the Details card header, Delete (admins; the shared confirmation dialog) at
+the top right. rows: (label, value, link or None).
+{% endcomment %}
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb bg-transparent px-0">
+        <li class="breadcrumb-item">Maintenance</li>
+        <li class="breadcrumb-item"><a href="{{ list_url }}">{{ list_label }}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{{ crumb }}</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap align-items-center mb-4" style="gap: 12px">
+    <h1 class="mb-0">{{ title }}</h1>
+    <div class="ml-auto d-flex" style="gap: 8px">
+        {% if delete_url and user.is_superuser %}
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{{ delete_url }}"
+                {% if delete_mode %}data-mode="{{ delete_mode }}"{% endif %} data-redirect="{{ list_url }}"
+                data-description="{{ title }}" data-message="{{ delete_message }}">
+            <i class="bi bi-trash" aria-hidden="true"></i> {{ delete_label|default:"Delete" }}
+        </button>
+        {% endif %}
+    </div>
+</div>
+{% if delete_note %}<p class="text-muted small mt-n3">{{ delete_note }}</p>{% endif %}
+
+<div class="row">
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex align-items-center">
+                <h2 class="h5 mb-0">Details</h2>
+                <button type="button" class="btn btn-outline-primary btn-sm ml-auto" data-form-url="{{ edit_url }}" data-title="{{ edit_title }}">
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit
+                </button>
+            </div>
+            <dl class="card-body row mb-0">
+                {% for label, value, link in rows %}
+                <dt class="col-5 font-weight-normal text-muted">{{ label }}</dt>
+                <dd class="col-7{% if forloop.last %} mb-0{% endif %}">{% if link %}<a href="{{ link }}">{{ value }}</a>{% elif value or value == 0 %}{{ value|linebreaksbr }}{% else %}—{% endif %}</dd>
+                {% endfor %}
+            </dl>
+        </div>
+    </div>
+</div>
+
+{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this." %}
+{% endblock content %}

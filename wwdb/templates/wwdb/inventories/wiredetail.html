@@ -206,10 +206,10 @@ been used, and its history (views.wiredetail).
 
 <div class="card mb-4">
     <div class="card-header d-flex align-items-center">
-        <h2 class="h5 mb-0">Moves</h2>
+        <h2 class="h5 mb-0">Transfers</h2>
         <span class="ml-auto d-flex" style="gap: 8px">
             {% if state.is_retired %}
-            <span class="text-muted small">Retired: undo its retirement below to use it again.</span>
+            <span class="text-muted small">Retired: to use it again, open its latest transfer and undo it.</span>
             {% endif %}
         </span>
     </div>
@@ -223,9 +223,9 @@ been used, and its history (views.wiredetail).
             <tbody>
             {% for move in moves %}
             <tr>
-                <td>{% url 'wirelocationedit' move.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit move" title="Edit this move">{{ move.date|date:"Y-m-d"|default:"No date" }}</a></td>
-                <td>{% if move.previous %}{{ move.previous.place }}{% else %}<span class="text-muted">First move</span>{% endif %}</td>
-                <td>{{ move.place }}</td>
+                <td><a href="{% url 'wirelocationdetail' move.pk %}">{{ move.date|date:"Y-m-d"|default:"No date" }}</a></td>
+                <td>{% if move.previous.winch %}<a href="{% url 'winchdetail' move.previous.winch.pk %}">{{ move.previous.place }}</a>{% elif move.previous %}{{ move.previous.place }}{% else %}<span class="text-muted">First transfer</span>{% endif %}</td>
+                <td>{% if move.winch %}<a href="{% url 'winchdetail' move.winch.pk %}">{{ move.place }}</a>{% else %}{{ move.place }}{% endif %}</td>
                 <td>{{ move.operator|default:"" }}</td>
                 <td>{{ move.enteredby|default:"" }}</td>
                 <td>{{ move.notes|default:"" }}</td>
@@ -235,7 +235,7 @@ been used, and its history (views.wiredetail).
         </table>
     </div>
     {% else %}
-    <p class="card-body text-muted mb-0">No moves recorded.</p>
+    <p class="card-body text-muted mb-0">No transfers recorded.</p>
     {% endif %}
 </div>
 
@@ -257,7 +257,7 @@ been used, and its history (views.wiredetail).
             <tbody>
             {% for c in cutbacks %}
             <tr>
-                <td>{% url 'cutbackreterminationedit' c.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit cutback" title="Edit this cutback">{{ c.date|date:"Y-m-d"|default:"No date" }}</a></td>
+                <td><a href="{% url 'cutbackreterminationdetail' c.pk %}">{{ c.date|date:"Y-m-d"|default:"No date" }}</a></td>
                 <td>{{ c.operator|default:"" }}</td>
                 <td>{{ c.get_end_display }}</td>
                 <td>{% if c.lengthaftercutback is not None %}{{ c.lengthaftercutback }} m{% endif %}</td>
@@ -288,7 +288,7 @@ been used, and its history (views.wiredetail).
             <tbody>
             {% for b in break_tests %}
             <tr>
-                <td>{% url 'breaktestedit' b.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit break test" title="Edit this break test">{{ b.date|date:"Y-m-d"|default:"No date" }}</a></td>
+                <td><a href="{% url 'breaktestdetail' b.pk %}">{{ b.date|date:"Y-m-d"|default:"No date" }}</a></td>
                 <td>{{ b.operator|default:"" }}</td>
             <td>{{ b.testedbreakingload|default_if_none:"" }}</td>
                 <td>{% if b.pdf_file %}<a href="{{ b.pdf_file.url }}" target="_blank" rel="noopener">PDF</a>{% endif %}</td>
@@ -321,7 +321,7 @@ been used, and its history (views.wiredetail).
             <tbody>
             {% for l in lubrications %}
             <tr>
-                <td>{% url 'lubricationedit' l.pk as edit_url %}<a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit lubrication" title="Edit this lubrication">{{ l.date|date:"Y-m-d"|default:"No date" }}</a></td>
+                <td><a href="{% url 'lubricationdetail' l.pk %}">{{ l.date|date:"Y-m-d"|default:"No date" }}</a></td>
                 <td>{{ l.operator|default:"" }}</td>
             <td>{{ l.lubricationtype|default:"" }}</td>
                 <td>{{ l.lubelength|default_if_none:"" }}</td>

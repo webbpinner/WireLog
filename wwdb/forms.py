@@ -1002,7 +1002,7 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
             if not self.instance.winch_id and self.instance.state == RETIRED:
                 self.fields.pop('state', None)
             previous = WireLocation.with_previous([self.instance])[0].previous
-            self.moved_from = previous.place if previous else 'Nowhere (its first move)'
+            self.moved_from = previous.place if previous else 'Nowhere (its first transfer)'
             self.lock_existing()
             return
         if wire is not None:

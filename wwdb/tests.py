@@ -1073,8 +1073,8 @@ class WireMovesListTests(TestCase):
         WireLocation.objects.create(date=date(2026, 12, 11), wireid=wire, winch=winch, notes='Spooled on')
         response = self.client.get(reverse('wirelocationlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'From', 'To', 'Actions'])
-        for text in ('<td>2026-12-11</td>', '<td>NSF-1</td>', '<td>Winch 1</td>'):
+        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'From', 'To'])
+        for text in ('>2026-12-11</a></td>', '>NSF-1</a></td>', '>Winch 1</a></td>'):
             self.assertContains(response, text, html=False)
         self.assertNotContains(response, 'Spooled on')
 
@@ -1423,7 +1423,7 @@ class LubricationListTests(TestCase):
         self.client.force_login(User.objects.create_user('operator', password='x'))
         response = self.client.get(reverse('lubricationlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'Lubrication type', 'Length lubed (m)', 'Notes', 'Actions'])
+        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'Lubrication type', 'Length lubed (m)', 'Notes'])
 
 
 class CutbackListTests(TestCase):
@@ -1431,7 +1431,7 @@ class CutbackListTests(TestCase):
         self.client.force_login(User.objects.create_user('operator', password='x'))
         response = self.client.get(reverse('cutbackreterminationlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'Cut end', 'Length after cutback (m)', 'Notes', 'Actions'])
+        self.assertEqual(headers, ['Date', 'Tension member', 'Operator', 'Cut end', 'Length after cutback (m)', 'Notes'])
 
 
 class CalibrationFormTests(TestCase):
@@ -1510,9 +1510,9 @@ class CalibrationPageTests(TestCase):
     def test_list_matches_the_other_tables(self):
         response = self.client.get(reverse('calibrationlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Date', 'Tension member', 'Winch', 'Operator', 'Notes', 'Actions'])
-        self.assertContains(response, '<td>2026-12-01</td>', html=False)  # Plain, Y-m-d.
-        self.assertContains(response, f'<a href="{self.page}" class="btn btn-primary btn-sm"', html=False)
+        self.assertEqual(headers, ['Date', 'Tension member', 'Winch', 'Operator', 'Notes'])
+        # The date (Y-m-d) opens the calibration's page, which has Edit and Delete
+        self.assertContains(response, f'<a href="{self.page}">2026-12-01</a>', html=False)
         self.assertContains(response, 'Line one<br>Line two', html=False)
         self.assertContains(response, 'initFixedHeaderTable')
 
@@ -1970,8 +1970,8 @@ class WireMoveFromTests(TestCase):
         for url in (reverse('wirelocationlist'), reverse('wiredetail', args=[self.wire.pk])):
             with self.subTest(url):
                 response = self.client.get(url)
-                self.assertContains(response, '<td>CTD Winch</td>', html=False)
-                self.assertContains(response, 'First move')
+                self.assertContains(response, 'CTD Winch</', html=False)
+                self.assertContains(response, 'First transfer')
 
     def test_add_form_shows_current_place(self):
         response = self.client.get(reverse('wirelocationadd') + f'?wire={self.wire.pk}')
@@ -1985,7 +1985,7 @@ class WireMoveFromTests(TestCase):
         response = self.client.get(reverse('wirelocationedit', args=[self.second.pk]))
         self.assertContains(response, 'value="CTD Winch" disabled', html=False)
         response = self.client.get(reverse('wirelocationedit', args=[self.first.pk]))
-        self.assertContains(response, 'Nowhere (its first move)')
+        self.assertContains(response, 'Nowhere (its first transfer)')
 
     def test_from_and_to_cover_winch_and_location(self):
         self.client.post(reverse('wirelocationadd') + '?action=store', {'date': '2026-12-06', 'wireid': self.wire.pk, 'operator': op(), 'state': 'shore_side'})
@@ -2156,9 +2156,10 @@ class WireMoveHistoryTests(TestCase):
         response = self.client.post(reverse('wirelocationdelete', args=[self.on.pk]))
         self.assertEqual(response.status_code, 409)
         self.assertIn('Only the latest move can be undone', response.json()['message'])
-        page = self.client.get(reverse('wirelocationlist')).content.decode()
-        self.assertEqual(page.count('/wirelocationdelete/'), 1)
-        self.assertIn(reverse('wirelocationdelete', args=[self.off.pk]), page)
+        # Only the latest transfer's page offers Undo; the earlier one's says why not
+        self.assertNotContains(self.client.get(reverse('wirelocationdetail', args=[self.on.pk])), '/wirelocationdelete/')
+        self.assertContains(self.client.get(reverse('wirelocationdetail', args=[self.off.pk])),
+                            reverse('wirelocationdelete', args=[self.off.pk]))
         self.assertEqual(self.client.post(reverse('wirelocationdelete', args=[self.off.pk])).status_code, 200)
         self.assertEqual(self.client.post(reverse('wirelocationdelete', args=[self.on.pk])).status_code, 200)
         self.assertFalse(WireLocation.objects.exists())
@@ -2263,7 +2264,7 @@ class EquipmentStateTests(TestCase):
         self.assertEqual((self.wire.state.code, self.wire.status, self.winch.active_wire), ('retired', False, None))
         self.assertEqual(self.wire.active_wire_location.place, 'Retired')
         page = self.client.get(reverse('wiredetail', args=[self.wire.pk])).content.decode()
-        self.assertIn('undo its retirement', page)
+        self.assertIn('open its latest transfer and undo it', page)
         response = self.client.post(f"{reverse('wirelocationadd')}?winch={self.winch.pk}",
                                     {'date': '2026-12-06', 'wireid': self.wire.pk, 'operator': self.op})
         self.assertTrue(response.context['form'].has_error('wireid'))  # not offered: retired
@@ -2702,11 +2703,11 @@ class TensionMemberHeadingTests(TestCase):
         self.assertEqual(offenders, [])
 
 
-class HistoryDatesOpenTheEditDialogTests(TestCase):
-    """On the tension member page, a cutback, break test or lubrication
-    date opens that record's edit dialog; the old detail pages are gone."""
+class HistoryDatesOpenTheRecordPageTests(TestCase):
+    """On the tension member page, a cutback, break test or lubrication date
+    opens that record's page, which has Edit and Delete at the top."""
 
-    def test_dates_open_the_edit_dialog(self):
+    def test_dates_open_the_record_page(self):
         from .models import CutbackRetermination
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         wire = Wire.objects.create(nsfid='0043')
@@ -2714,14 +2715,11 @@ class HistoryDatesOpenTheEditDialogTests(TestCase):
         test = Breaktest.objects.create(wire=wire, date=date(2026, 12, 2), testedbreakingload=20000)
         lube = Lubrication.objects.create(wire=wire, date=date(2026, 12, 3))
         html = self.client.get(reverse('wiredetail', args=[wire.pk])).content.decode()
-        for name, pk in (('cutbackreterminationedit', cut.pk), ('breaktestedit', test.pk), ('lubricationedit', lube.pk)):
-            self.assertIn(f'data-form-url="{reverse(name, args=[pk])}"', html)
-
-    def test_detail_pages_are_gone(self):
-        from django.urls import NoReverseMatch
-        for name in ('breaktestdetail', 'lubricationdetail', 'cutbackreterminationdetail'):
-            with self.assertRaises(NoReverseMatch):
-                reverse(name, args=[1])
+        for kind, pk in (('cutbackretermination', cut.pk), ('breaktest', test.pk), ('lubrication', lube.pk)):
+            self.assertIn(f'<a href="{reverse(kind + "detail", args=[pk])}">', html)
+            page = self.client.get(reverse(kind + 'detail', args=[pk]))
+            self.assertContains(page, f'data-form-url="{reverse(kind + "edit", args=[pk])}"')
+            self.assertContains(page, f'data-url="{reverse(kind + "delete", args=[pk])}"')
 
 
 class TensionMemberPageLayoutTests(TestCase):
@@ -2738,7 +2736,7 @@ class TensionMemberPageLayoutTests(TestCase):
         top = html[:html.index('>Details</h2>')]
         self.assertIn('data-title="Change the state of 0043"', top)
         self.assertIn(f'?wire={wire.pk}&amp;action=change', top)
-        moves = html[html.index('>Moves</h2>'):html.index('Cutbacks and reterminations</h2>')]
+        moves = html[html.index('>Transfers</h2>'):html.index('Cutbacks and reterminations</h2>')]
         self.assertNotIn('<button', moves)
         cutbacks = html[html.index('Cutbacks and reterminations</h2>'):html.index('>Break tests</h2>')]
         self.assertEqual(re.findall(r'<th scope="col">([^<]+)</th>', cutbacks),
@@ -2751,7 +2749,7 @@ class TensionMemberPageLayoutTests(TestCase):
         wire = Wire.objects.create(nsfid='0043')
         move = WireLocation.objects.create(wireid=wire, date=date(2026, 12, 1))
         html = self.client.get(reverse('wiredetail', args=[wire.pk])).content.decode()
-        self.assertIn(f'data-form-url="{reverse("wirelocationedit", args=[move.pk])}"', html)
+        self.assertIn(f'<a href="{reverse("wirelocationdetail", args=[move.pk])}">', html)
 
 
 class MaintenanceOperatorTests(TestCase):

@@ -16,32 +16,22 @@
             <th>Operator</th>
             <th>From</th>
             <th>To</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     <tbody>
     {% for wirelocation in wirelocations %}
     <tr>
         {# Y-m-d sorts correctly as text; the table sorts newest first. #}
-        <td>{{ wirelocation.date|date:"Y-m-d" }}</td>
-        <td>{{ wirelocation.wireid|default:"" }}</td>
+        <td><a href="{% url 'wirelocationdetail' wirelocation.pk %}">{{ wirelocation.date|date:"Y-m-d"|default:"No date" }}</a></td>
+        <td>{% if wirelocation.wireid %}<a href="{% url 'wiredetail' wirelocation.wireid.pk %}">{{ wirelocation.wireid }}</a>{% endif %}</td>
         <td>{{ wirelocation.operator|default:"" }}</td>
-        <td>{% if wirelocation.previous %}{{ wirelocation.previous.place }}{% else %}<span class="text-muted">First move</span>{% endif %}</td>
-        <td>{{ wirelocation.place }}</td>
-        <td class="actions-col">
-            {% url 'wirelocationedit' wirelocation.pk as edit_url %}
-            {# Only the latest move can be undone (equipment_history) #}
-            {% if wirelocation.pk in undoable %}{% url 'wirelocationdelete' wirelocation.pk as delete_url %}{% else %}{% firstof '' as delete_url %}{% endif %}
-            {% with wire=wirelocation.wireid|default:'No wire'|stringformat:'s' place=wirelocation.location|default:'no location'|stringformat:'s' when=wirelocation.date|date|default:'no date' %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit wire location" description=wire|add:" at "|add:place|add:", "|add:when %}
-            {% endwith %}
-        </td>
+        <td>{% if wirelocation.previous.winch %}<a href="{% url 'winchdetail' wirelocation.previous.winch.pk %}">{{ wirelocation.previous.place }}</a>{% elif wirelocation.previous %}{{ wirelocation.previous.place }}{% else %}<span class="text-muted">First transfer</span>{% endif %}</td>
+        <td>{% if wirelocation.winch %}<a href="{% url 'winchdetail' wirelocation.winch.pk %}">{{ wirelocation.place }}</a>{% else %}{{ wirelocation.place }}{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
 </table>
 
-{% include "wwdb/includes/delete_modal.html" with mode="htmx" message="Undo this move? Only the latest move of a tension member can be undone: record it again if it was right." admin_message="You must be logged in as an admin to undo a move." %}
 
 <script>
     $(document).ready(function () {
