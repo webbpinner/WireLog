@@ -48,6 +48,11 @@ been used, and its history (views.wiredetail).
                         data-form-url="{{ edit_url }}" data-title="Edit tension member">
                     <i class="bi bi-pencil" aria-hidden="true"></i> Edit details
                 </button>
+                {% if user.is_superuser %}
+                <button type="button" class="btn btn-outline-danger btn-sm delete-button ml-2" data-url="{% url 'wiredelete' wire.pk %}" data-mode="ajax"
+                        data-redirect="{% url 'wirelist' %}" data-description="{{ wire.nsfid|default:"Unnamed" }}"
+                        data-message="Delete this tension member? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
+                {% endif %}
             </div>
             <dl class="card-body row mb-0">
                 <dt class="col-6 font-weight-normal text-muted">Type</dt>
@@ -339,4 +344,5 @@ been used, and its history (views.wiredetail).
     {% endif %}
 </div>
 
+{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this tension member." %}
 {% endblock content %}

@@ -355,25 +355,27 @@ class WinchPageTests(TestCase):
         data.update(changes)
         return data
 
-    def test_winch_list_shows_name_tension_member_status_manufacturer_and_logging(self):
+    def test_winch_list_shows_name_tension_member_status_and_logging(self):
         Winch.objects.create(name='Spare winch')  # No UDP stream.
         self.client.force_login(self.user)
         response = self.client.get(reverse('winchlist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Name', 'Tension member', 'State', 'Manufacturer', 'Logging', 'Actions'])
-        self.assertContains(response, '<td>Winch 1</td>', html=False)  # The name is not a link.
-        self.assertContains(response, '[MANUFACTURER]')
+        self.assertEqual(headers, ['Name', 'Tension member', 'State', 'Logging'])
+        self.assertContains(response, '>Winch 1</a></td>', html=False)  # The name opens the winch's page.
+        self.assertNotContains(response, '[MANUFACTURER]')
         self.assertContains(response, '<span class="text-success">Listening</span>', html=False)
         self.assertContains(response, 'Last packet: 4 seconds ago')
         self.assertContains(response, 'Idle: not logged')
         self.assertContains(response, 'No UDP stream')  # The spare winch.
         self.assertNotContains(response, '0.0.0.0:5000')
 
-    def test_winch_list_edit_button_opens_the_winch_page(self):
+    def test_winch_list_name_opens_the_winch_page(self):
+        # Edit and Delete are on the winch's page, not in the list.
         self.client.force_login(self.user)
         response = self.client.get(reverse('winchlist'))
-        self.assertContains(response, f'<a href="{self.page}" class="btn btn-primary btn-sm"')
+        self.assertContains(response, f'<td><a href="{self.page}">Winch 1</a></td>', html=False)
         self.assertNotContains(response, reverse('winchtableedit', args=[self.winch.pk]))
+        self.assertNotContains(response, reverse('winchtabledelete', args=[self.winch.pk]))
 
     def test_page_shows_details_streams_and_settings(self):
         self.client.force_login(self.admin)
@@ -902,13 +904,14 @@ class WireListTests(TestCase):
         WireLocation.objects.create(date=date.today(), wireid=wire, winch=winch)
         response = self.client.get(reverse('wirelist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['ID', 'Type', 'Length', 'On', 'State', 'Lubrication due', 'Actions'])
-        self.assertContains(response, '<td>NSF-123</td>', html=False)  # The ID is not a link.
+        self.assertEqual(headers, ['ID', 'Type', 'Length', 'On', 'State', 'Maintenance'])
         page = reverse('wiredetail', args=[wire.pk])
-        self.assertContains(response, f'<a href="{page}" class="btn btn-primary btn-sm"', html=False)
+        self.assertContains(response, f'<td><a href="{page}">NSF-123</a></td>', html=False)  # The ID opens its page
         self.assertNotContains(response, reverse('wireedit', args=[wire.pk]))
-        for text in ('0.322 EM - Rochester', 'Winch 1'):
-            self.assertContains(response, f'<td>{text}</td>', html=False)
+        self.assertNotContains(response, reverse('wiredelete', args=[wire.pk]))
+        self.assertContains(response, '<td>0.322 EM - Rochester</td>', html=False)
+        winch_page = reverse('winchdetail', args=[winch.pk])
+        self.assertContains(response, f'<td><a href="{winch_page}">Winch 1</a></td>', html=False)  # On links the winch
 
 
 class WireDetailTests(TestCase):
@@ -1876,10 +1879,10 @@ class RetiredTensionMemberTests(TestCase):
 
     def test_table_hides_retired_unless_asked(self):
         response = self.client.get(reverse('wirelist'))
-        self.assertNotContains(response, '<td>0012', html=False)
+        self.assertNotContains(response, '>0012</a></td>', html=False)
         self.assertContains(response, 'Show retired (1)')
         response = self.client.get(reverse('wirelist') + '?retired=1')
-        self.assertContains(response, '<td>0012</td>', html=False)
+        self.assertContains(response, '>0012</a></td>', html=False)
         self.assertContains(response, '<span class="badge badge-dark">Retired</span>', html=False)
 
     def test_page_says_retired_and_no_ownership(self):
@@ -2553,11 +2556,12 @@ class WireListLubricationDueTests(TestCase):
         Lubrication.objects.create(wire=fine, date=date.today())
         Wire.objects.create(nsfid='GONE', status=False, dateacquired=date(2020, 1, 1))
         html = self.client.get(reverse('wirelist') + '?retired=1').content.decode()
-        self.assertIn('<th>Lubrication due</th>', html)
-        self.assertRegex(html, r'data-order="2021-01-01">\s*2021-01-01\s*<span class="badge badge-danger">Overdue</span>')
-        self.assertIn('badge badge-warning">Due soon</span>', html)
-        self.assertIn(add_months(date.today(), 12).isoformat(), html)
-        self.assertEqual(html.count('badge-danger">Overdue'), 1)  # Not the retired one.
+        # The Maintenance column flags what is overdue or due within 3 months
+        self.assertIn('<th>Maintenance</th>', html)
+        self.assertEqual(html.count('>Lubrication overdue</span>'), 1)  # OLD, not the retired one
+        soon_due = add_months(Lubrication.objects.get(wire=soon).date, 12)
+        self.assertIn(f'>Lubrication due {soon_due:%b} {soon_due.day}</span>', html)
+        self.assertEqual(html.count('>Lubrication due '), 1)  # FINE is due a year away
 
 
 class OneErrorStyleTests(TestCase):
@@ -4683,7 +4687,7 @@ class LoadCellTests(TestCase):
         self.install(self.pin, self.ctd, day='2026-06-01')
         page = self.client.get(reverse('loadcelllist')).content.decode()
         self.assertIn('Load cells</a>', page)  # an Equipment tab
-        self.assertIn('In CTD Winch', page)
+        self.assertIn(f'In <a href="{reverse("winchdetail", args=[self.ctd.pk])}">CTD Winch</a>', page)
         detail = self.client.get(reverse('loadcelldetail', args=[self.pin.pk])).content.decode()
         self.assertIn('Since 2026-06-01', detail)
         # Two measuring the CTD winch at once, entered directly as an old record might be

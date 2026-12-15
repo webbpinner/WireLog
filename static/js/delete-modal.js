@@ -23,6 +23,8 @@ $(function () {
     const defaultFeedback = $('#feedbackMessage').text().trim();
 
     const pageMode = modalEl.dataset.mode || 'form';
+    const defaultMessage = $('#deleteMessage').text();
+    let redirectTo = null;
     let mode = pageMode;
     const isSuperUser = modalEl.dataset.isSuperuser === 'true';
     const $form = $('#deleteForm');
@@ -63,6 +65,8 @@ $(function () {
         mode = this.dataset.mode || pageMode;
         $form.attr('action', $(this).data('url'));
         $('#deleteDescription').text($(this).data('description') || '');
+        $('#deleteMessage').text(this.dataset.message || defaultMessage);
+        redirectTo = this.dataset.redirect || null;
         pendingRow = $(this).closest('tr')[0] || null;
         deleteModal.show();
     });
@@ -111,6 +115,8 @@ $(function () {
             .done(function (response) {
                 if (response && response.success === false) {
                     showFeedback(response.message);
+                } else if (redirectTo) {
+                    location.href = redirectTo;
                 } else {
                     location.reload();
                 }

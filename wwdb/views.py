@@ -1385,14 +1385,18 @@ def wireropedataedit(request, id):
     return edit_object(request, WireRopeData, id, WireRopeDataForm, 'Edit wire type', 'wireropedatalist')
 
 def wirelist(request):
-    """Tension members: ID, type, length, where each one is now, and when
-    it is next due for lubrication. Retired ones only with ?retired=1."""
+    """Tension members: ID, type, length, where each one is now, and the
+    maintenance (lubrication, break test) overdue or due soon
+    (reports.DUE_SOON_DAYS). Retired ones only with ?retired=1."""
     show_retired = request.GET.get('retired') == '1'
     wires = Wire.objects.select_related('wirerope')
     retired = wires.filter(status=False)
     shown = list(wires if show_retired else wires.exclude(status=False))
+    today = date.today()
     for wire in shown:
-        wire.lubrication_due = LubricationDue(wire) if wire.status else None
+        items = reports.wire_due_items(wire, today) if wire.status is not False else []
+        wire.maintenance = [item for item in items if item.status in ('overdue', 'soon')]
+        wire.next_due = min((item.due for item in items if item.due), default=None)
     return render(request, 'wwdb/inventories/wirelist.html', {
         'wires': shown,
         'show_retired': show_retired,
@@ -1553,17 +1557,9 @@ def wireadd(request):
 
 @require_POST
 def wiredelete(request, id):
-    # Only administrators can delete wires.
-    if not request.user.is_superuser:
-        return JsonResponse(
-            {'success': False,
-             'message': 'You must be logged in as an admin to delete wires.'},
-            status=403,
-        )
-
-    wire = get_object_or_404(Wire, pk=id)
-    wire.delete()
-    return HttpResponse()
+    """Delete a tension member nothing refers to: one with casts, moves or maintenance
+    records is retired instead."""
+    return admin_table_delete(request, Wire, id, 'tension member')
 
 """
 WINCHES

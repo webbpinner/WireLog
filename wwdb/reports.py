@@ -20,7 +20,7 @@ from django.urls import reverse
 
 from .forms import CastFilterForm
 from .models import (
-    Breaktest, Calibration, Cast, LUBRICATION_DUE_SOON_DAYS, LubricationDue, SiteSettings,
+    Breaktest, Calibration, Cast, MAINTENANCE_DUE_SOON_DAYS, LubricationDue, SiteSettings,
     Winch, Wire, add_months,
 )
 
@@ -29,7 +29,7 @@ from .models import (
 # member can't be found (rvss_table): no cable type or factor of safety.
 BREAK_TEST_INTERVAL_MONTHS = 12
 CALIBRATION_INTERVAL_MONTHS = 12
-DUE_SOON_DAYS = LUBRICATION_DUE_SOON_DAYS
+DUE_SOON_DAYS = MAINTENANCE_DUE_SOON_DAYS
 
 
 class ReportError(Exception):
@@ -555,6 +555,24 @@ def interval(table, attribute, default):
     return months, f'Every {months} months ({table.name})'
 
 
+def wire_due_items(wire, today=None):
+    """A tension member's lubrication and break test, each a DueItem."""
+    today = today or date.today()
+    url = reverse('wiredetail', args=[wire.pk])
+    lube = LubricationDue(wire, today=today)
+    test = wire.wire_break_test.filter(date__isnull=False).order_by('date', 'id').last()
+    months, note = interval(rvss_table(wire), 'break_test_months', BREAK_TEST_INTERVAL_MONTHS)
+    return [
+        DueItem('Lubrication', str(wire), url, lube.last.date if lube.last else None, lube.due,
+                note=f'Every {lube.interval} months' + ('' if lube.last else '; never lubricated, counted from when acquired'),
+                today=today),
+        DueItem('Break test', str(wire), url, test.date if test else None,
+                add_months(test.date, months) if test and months else None,
+                note=note if test else 'No dated break test on record',
+                today=today),
+    ]
+
+
 def maintenance_due(today=None):
     """When each active tension member is next due for lubrication and a
     break test, and each active winch for a calibration: overdue first."""
@@ -562,19 +580,7 @@ def maintenance_due(today=None):
     items = []
     wires = Wire.objects.filter(Q(status=True) | Q(status__isnull=True)).order_by('nsfid')
     for wire in wires:
-        url = reverse('wiredetail', args=[wire.pk])
-        lube = LubricationDue(wire, today=today)
-        items.append(DueItem(
-            'Lubrication', str(wire), url, lube.last.date if lube.last else None, lube.due,
-            note=f'Every {lube.interval} months' + ('' if lube.last else '; never lubricated, counted from when acquired'),
-            today=today))
-        test = wire.wire_break_test.filter(date__isnull=False).order_by('date', 'id').last()
-        months, note = interval(rvss_table(wire), 'break_test_months', BREAK_TEST_INTERVAL_MONTHS)
-        items.append(DueItem(
-            'Break test', str(wire), url, test.date if test else None,
-            add_months(test.date, months) if test and months else None,
-            note=note if test else 'No dated break test on record',
-            today=today))
+        items += wire_due_items(wire, today)
     for winch in Winch.objects.filter(Q(status=True) | Q(status__isnull=True)).order_by('name'):
         # The calibration of the load cell measuring the winch now (#26)
         calibration = (winch.calibrations_on(today).filter(date__isnull=False)

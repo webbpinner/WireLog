@@ -13,33 +13,23 @@ measures now (its own, or its sheave's).
 <table id="config-table" class="display" style="width:100%">
     <thead>
         <th>Name</th>
-        <th>Serial number</th>
         <th>Where it is</th>
         <th>Measures</th>
         <th>Capacity</th>
         <th>State</th>
-        <th class="actions-col all" data-orderable="false">Actions</th>
     </thead>
     <tbody>
     {% for cell in load_cells %}
     <tr>
         <td><a href="{% url 'loadcelldetail' cell.pk %}">{{ cell.name }}</a></td>
-        <td>{{ cell.serial_number|default:"" }}</td>
-        <td>{{ cell.place }}</td>
+        <td>{% with install=cell.install_on %}{% if install.sheave %}In sheave <a href="{% url 'sheavedetail' install.sheave.pk %}">{{ install.sheave }}</a>{% elif install.winch %}In <a href="{% url 'winchdetail' install.winch.pk %}">{{ install.winch }}</a>{% else %}{{ cell.place }}{% endif %}{% endwith %}</td>
         <td>{% with winch=cell.measures %}{% if winch %}<a href="{% url 'winchdetail' winch.pk %}">{{ winch }}</a>{% else %}<span class="text-muted">Nothing</span>{% endif %}{% endwith %}</td>
         <td>{% if cell.capacity %}{{ cell.capacity|floatformat:"-1" }} lbs{% else %}—{% endif %}</td>
         <td>{% include "wwdb/includes/state_badge.html" with state=cell.state %}</td>
-        <td class="actions-col">
-            {% url 'loadcelldetail' cell.pk as edit_link %}
-            {% url 'loadcell_delete' cell.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Open load cell" description=cell delete_mode="htmx" %}
-        </td>
     </tr>
     {% endfor %}
     </tbody>
 </table>
-
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
 
 <script>
 $(document).ready(function () {

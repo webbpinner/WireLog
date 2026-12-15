@@ -848,9 +848,11 @@ MIN_FACTOR_OF_SAFETY = 1.5
 
 # The UNOLS Wire Pool maintenance policy (2015): a tension member shall be
 # lubricated at least once every 12 months, the default for each tension
-# member's lubrication interval. Warn this many days ahead.
+# member's lubrication interval.
 LUBRICATION_INTERVAL_MONTHS = 12
-LUBRICATION_DUE_SOON_DAYS = 30
+# Maintenance (lubrication, break tests, calibrations) counts as due soon this many days
+# ahead: two cruises' warning, as most last about three weeks.
+MAINTENANCE_DUE_SOON_DAYS = 45
 
 
 def add_months(day, months):
@@ -883,7 +885,7 @@ class LubricationDue:
 
     @property
     def soon(self):
-        return self.days_left is not None and 0 <= self.days_left <= LUBRICATION_DUE_SOON_DAYS
+        return self.days_left is not None and 0 <= self.days_left <= MAINTENANCE_DUE_SOON_DAYS
 
     @property
     def days_overdue(self):

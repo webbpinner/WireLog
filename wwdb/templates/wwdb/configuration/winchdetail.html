@@ -37,6 +37,9 @@ One winch: its details, UDP streams and logging settings together
                         data-form-url="{{ edit_url }}" data-title="Edit winch">
                     <i class="bi bi-pencil" aria-hidden="true"></i> Edit details
                 </button>
+                <button type="button" class="btn btn-outline-danger btn-sm delete-button ml-2" data-url="{% url 'winchtabledelete' winch.pk %}" data-mode="ajax"
+                        data-redirect="{% url 'winchlist' %}" data-description="{{ winch.name }}"
+                        data-message="Delete this winch? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
                 {% endif %}
             </div>
             <dl class="card-body row mb-0">

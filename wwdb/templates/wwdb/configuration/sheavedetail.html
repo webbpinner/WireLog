@@ -24,7 +24,10 @@ One sheave (views.sheavedetail): its details, where it is now, and its moves.
                 data-title="Retire {{ sheave }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Retire</button>
         {% endif %}
         {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'sheave_edit' sheave.pk %}"
-                data-title="Edit {{ sheave }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>{% endif %}
+                data-title="Edit {{ sheave }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'sheave_delete' sheave.pk %}" data-mode="ajax"
+                        data-redirect="{% url 'sheavelist' %}" data-description="{{ sheave }}"
+                        data-message="Delete this sheave? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>{% endif %}
     </div>
 </div>
 

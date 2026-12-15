@@ -25,7 +25,10 @@ installs and its calibrations.
                 data-title="Retire {{ cell }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Retire</button>
         {% endif %}
         {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcell_edit' cell.pk %}"
-                data-title="Edit {{ cell }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>{% endif %}
+                data-title="Edit {{ cell }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'loadcell_delete' cell.pk %}" data-mode="ajax"
+                        data-redirect="{% url 'loadcelllist' %}" data-description="{{ cell }}"
+                        data-message="Delete this load cell? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>{% endif %}
     </div>
 </div>
 

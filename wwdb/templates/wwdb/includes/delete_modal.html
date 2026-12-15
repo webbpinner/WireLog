@@ -18,6 +18,9 @@ Options:
                    htmx  DELETE through HTMX; the button's table row is removed
                  A button's own data-mode overrides this.
 
+A button may also give its own question (data-message) and, for a record
+deleted from its own page, the page to go to afterwards (data-redirect).
+
 The Actions cell include (wwdb/includes/row_actions.html) draws these buttons.
 {% endcomment %}
 <!-- Delete Confirmation Modal (Bootstrap 4) -->
@@ -42,7 +45,7 @@ The Actions cell include (wwdb/includes/row_actions.html) draws these buttons.
             </div>
 
             <div class="modal-body">
-                {{ message|default:"Are you sure you want to delete?" }}
+                <span id="deleteMessage">{{ message|default:"Are you sure you want to delete?" }}</span>
                 <div class="font-weight-bold mt-2" id="deleteDescription"></div>
             </div>
 

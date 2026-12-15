@@ -1,6 +1,6 @@
 <!--wwdb/templates/configuration/winchtablerow.html-->
 <tr>
-    <td>{{ winch.name }}</td>
+    <td><a href="{% url 'winchdetail' winch.pk %}">{{ winch.name }}</a></td>
     {# Installed now (Winch.active_wire): a cast on this winch is credited to it. #}
     <td data-order="{{ winch.installed|default:'' }}">
         {% if winch.installed %}
@@ -12,7 +12,6 @@
         {% endif %}
     </td>
     <td>{% include "wwdb/includes/state_badge.html" with state=winch.state %}</td>
-    <td>{{ winch.manufacturer|default:"" }}</td>
     {# Live state, as on the winch's page (views.winch_listening), then its settings. #}
     <td data-order="{{ winch.listening }}">
         {% if winch.listening == 'listening' %}<span class="text-success">Listening</span>
@@ -24,11 +23,5 @@
         <div class="small text-muted">Last packet: {{ winch.last_packet|default:"never received" }}</div>
         <div class="small text-muted">{% include "wwdb/configuration/winchloggingsummary.html" %}</div>
         {% endif %}
-    </td>
-    <td class="actions-col">
-        {# Edit opens the winch's page: details, UDP streams and logging settings. #}
-        {% url 'winchdetail' winch.pk as edit_link %}
-        {% url 'winchtabledelete' winch.pk as delete_url %}
-        {% include "wwdb/includes/row_actions.html" with edit_title="Edit winch" description=winch.name delete_mode="htmx" %}
     </td>
 </tr>
