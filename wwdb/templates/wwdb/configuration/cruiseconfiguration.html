@@ -15,30 +15,20 @@
             <th>Chief scientist</th>
             <th>Start date</th>
             <th>End date</th>
-            <th data-orderable="false">Report</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
         </tr>
     </thead>
     <tbody>
         {% for cruise in cruises %}
         <tr>
-            <td>{{ cruise.number }}</td>
+            <td><a href="{% url 'cruisereport' cruise.pk %}">{{ cruise.number }}</a></td>
             <td>{{ cruise.name }}</td>
             <td>{{ cruise.chief_scientist }}</td>
             <td>{{ cruise.format_startdate }}</td>
             <td>{{ cruise.format_enddate }}</td>
-            <td><a href="{% url 'cruisereport' cruise.pk %}" class="btn btn-primary btn-sm">View report</a></td>
-            <td class="actions-col">
-                {% url 'cruiseedit' cruise.pk as edit_url %}
-                {% url 'cruisedelete' cruise.pk as delete_url %}
-                {% include "wwdb/includes/row_actions.html" with edit_title="Edit cruise" description=cruise.number %}
-            </td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
-
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
 
 <script>
 $(document).ready(function () {

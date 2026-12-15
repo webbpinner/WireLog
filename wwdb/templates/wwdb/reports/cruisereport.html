@@ -83,7 +83,14 @@
     <!-- Cruise Information Banner -->
     <div class="cruise-banner">
 
-        <h2>{{ cruise.number }} cruise report</h2>
+        <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 8px">
+            <h2 class="mb-0 mr-auto">{{ cruise.number }} cruise report</h2>
+            <button type="button" class="btn btn-outline-primary btn-sm d-print-none" data-form-url="{% url 'cruiseedit' cruise.pk %}" data-title="Edit cruise">Edit</button>
+            {% if user.is_superuser %}
+            <button type="button" class="btn btn-outline-danger btn-sm delete-button d-print-none" data-url="{% url 'cruisedelete' cruise.pk %}"
+                    data-description="{{ cruise.number }}{% if cruise.name %} · {{ cruise.name }}{% endif %}">Delete</button>
+            {% endif %}
+        </div>
 
         <div class="cruise-info">
 
@@ -260,4 +267,5 @@
     });
 </script>
 
+{% include "wwdb/includes/delete_modal.html" with message="Delete this cruise? Its casts are kept: only the cruise record goes." admin_message="You must be logged in as an admin to delete this cruise." %}
 {% endblock content %}
