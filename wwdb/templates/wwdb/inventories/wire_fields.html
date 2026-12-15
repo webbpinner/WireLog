@@ -23,7 +23,7 @@ breaking load.
     {% if 'winch' in form.fields %}
     {% include "wwdb/includes/field.html" with field=form.winch help="A tension member is always on a drum: a winch's, or a storage drum." cols="col-md-12" %}
     {% else %}
-    {% include "wwdb/includes/readonly_field.html" with label="On" value=move.place|default:"—" help='Changed by <a href="'|add:move_url|add:'">moving it</a>.' cols="col-md-12" %}
+    {% include "wwdb/includes/readonly_field.html" with label="On" value=move.place|default:"—" help='Changed by <a href="'|add:move_url|add:'">changing its state</a>.' cols="col-md-12" %}
     {% endif %}
 </div>
 

@@ -17,6 +17,17 @@ been used, and its history (views.wiredetail).
     <h1 class="mb-0">{{ wire.nsfid|default:"Unnamed tension member" }}</h1>
     {% include "wwdb/includes/state_badge.html" %}
     {% if wire.wirerope %}<span class="text-muted">{{ wire.wirerope }}</span>{% endif %}
+    <div class="ml-auto d-flex" style="gap: 8px">
+    {% if not state.is_retired %}
+    <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{{ state_url }}"
+            data-title="Change the state of {{ wire.nsfid|default:'tension member' }}">Change state</button>
+    {% endif %}
+    {% if user.is_superuser %}
+    <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'wiredelete' wire.pk %}" data-mode="ajax"
+            data-redirect="{% url 'wirelist' %}" data-description="{{ wire.nsfid|default:"Unnamed" }}"
+            data-message="Delete this tension member? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
+    {% endif %}
+    </div>
 </div>
 
 {% with due=lubrication_due %}
@@ -28,7 +39,7 @@ been used, and its history (views.wiredetail).
         <strong>{% if due.overdue %}Lubrication overdue{% else %}Lubrication due soon{% endif %}:</strong>
         due {{ due.due|date:"Y-m-d" }}{% if due.overdue %}, {{ due.days_overdue }} day{{ due.days_overdue|pluralize }} ago{% elif due.days_left == 0 %}, today{% else %}, in {{ due.days_left }} day{{ due.days_left|pluralize }}{% endif %},
         {{ due.interval }} month{{ due.interval|pluralize }} after it was {{ due.since }}{% if due.last %} ({{ due.last.date|date:"Y-m-d" }}){% endif %}.
-        <span class="d-block small">Its lubrication interval is {{ due.interval }} month{{ due.interval|pluralize }} (Edit details); the UNOLS Wire Pool asks for at least every {{ wire_pool_interval }}.</span>
+        <span class="d-block small">Its lubrication interval is {{ due.interval }} month{{ due.interval|pluralize }} (Edit, under Details); the UNOLS Wire Pool asks for at least every {{ wire_pool_interval }}.</span>
     </div>
     <button type="button" class="btn btn-sm {% if due.overdue %}btn-danger{% else %}btn-warning{% endif %} ml-auto"
             data-form-url="{{ lubrication_url }}" data-title="Record lubrication on {{ wire.nsfid|default:'tension member' }}">
@@ -46,13 +57,8 @@ been used, and its history (views.wiredetail).
                 {% url 'wireedit' wire.pk as edit_url %}
                 <button type="button" class="btn btn-outline-primary btn-sm ml-auto"
                         data-form-url="{{ edit_url }}" data-title="Edit tension member">
-                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit details
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit
                 </button>
-                {% if user.is_superuser %}
-                <button type="button" class="btn btn-outline-danger btn-sm delete-button ml-2" data-url="{% url 'wiredelete' wire.pk %}" data-mode="ajax"
-                        data-redirect="{% url 'wirelist' %}" data-description="{{ wire.nsfid|default:"Unnamed" }}"
-                        data-message="Delete this tension member? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
-                {% endif %}
             </div>
             <dl class="card-body row mb-0">
                 <dt class="col-6 font-weight-normal text-muted">Type</dt>
@@ -117,7 +123,7 @@ been used, and its history (views.wiredetail).
                 <dd class="col-6 mb-0">{% if rope.weightperfoot is not None %}{{ rope.weightperfoot }} lb/ft{% else %}—{% endif %}</dd>
             </dl>
             {% else %}
-            <p class="card-body text-muted mb-0">No wire type set. Choose one with Edit details.</p>
+            <p class="card-body text-muted mb-0">No wire type set. Choose one with Edit, under Details.</p>
             {% endif %}
             {% endwith %}
         </div>
@@ -152,7 +158,7 @@ been used, and its history (views.wiredetail).
                 <dd class="col-6">{% if wire.absolute_breaking_load is not None %}{{ wire.absolute_breaking_load }} lbf{% else %}—{% endif %}</dd>
                 <dt class="col-6 font-weight-normal text-muted">Factor of safety</dt>
                 <dd class="col-6">{{ wire.factorofsafety.factorofsafety|default_if_none:"—" }}
-                    {% if wire.factor_of_safety_below_minimum %}<span class="text-danger small d-block">Below the minimum of {{ min_factor_of_safety }}: choose a higher one with Edit details.</span>{% endif %}
+                    {% if wire.factor_of_safety_below_minimum %}<span class="text-danger small d-block">Below the minimum of {{ min_factor_of_safety }}: choose a higher one with Edit, under Details.</span>{% endif %}
                 </dd>
                 <dt class="col-6 font-weight-normal text-muted">Lubrication interval</dt>
                 <dd class="col-6">Every {{ wire.lubrication_interval_months }} month{{ wire.lubrication_interval_months|pluralize }}</dd>
@@ -204,19 +210,6 @@ been used, and its history (views.wiredetail).
         <span class="ml-auto d-flex" style="gap: 8px">
             {% if state.is_retired %}
             <span class="text-muted small">Retired: undo its retirement below to use it again.</span>
-            {% else %}
-            <button type="button" class="btn btn-outline-primary btn-sm"
-                    data-form-url="{{ move_url }}" data-title="Put {{ wire.nsfid|default:'tension member' }} on a winch">
-                <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Put on a winch
-            </button>
-            <button type="button" class="btn btn-outline-secondary btn-sm"
-                    data-form-url="{{ store_url }}" data-title="Move {{ wire.nsfid|default:'tension member' }} to a storage drum">
-                <i class="bi bi-box-arrow-left" aria-hidden="true"></i> Storage drum
-            </button>
-            <button type="button" class="btn btn-outline-danger btn-sm"
-                    data-form-url="{{ retire_url }}" data-title="Retire {{ wire.nsfid|default:'tension member' }}">
-                <i class="bi bi-x-octagon" aria-hidden="true"></i> Retire
-            </button>
             {% endif %}
         </span>
     </div>

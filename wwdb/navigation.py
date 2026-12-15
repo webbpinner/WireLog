@@ -35,7 +35,7 @@ SECTIONS = [
         ('calibrationlist', 'Calibrations'),
         ('breaktestlist', 'Break tests'),
         ('lubricationlist', 'Lubrications'),
-        ('wirelocationlist', 'Wire moves'),
+        ('wirelocationlist', 'Transfers'),
         ('record_checks', 'Record checks'),
     ]),
     ('reports', 'Reports', False, [

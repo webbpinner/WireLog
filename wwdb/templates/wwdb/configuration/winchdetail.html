@@ -21,9 +21,16 @@ One winch: its details, UDP streams and logging settings together
     <h1 class="mb-0">{{ winch.name }}</h1>
     {% include "wwdb/includes/state_badge.html" %}
     {% if state.details %}<span class="text-muted small">{{ state.details|capfirst }}</span>{% endif %}
-    {% if user.is_authenticated and not state.is_retired %}
-    <button type="button" class="btn btn-outline-primary btn-sm ml-auto" data-form-url="{{ state_url }}" data-title="Change the state of {{ winch.name }}">Change state</button>
-    {% endif %}
+    <div class="ml-auto d-flex" style="gap: 8px">
+        {% if user.is_authenticated and not state.is_retired %}
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{{ state_url }}" data-title="Change the state of {{ winch.name }}">Change state</button>
+        {% endif %}
+        {% if user.is_superuser %}
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'winchtabledelete' winch.pk %}" data-mode="ajax"
+                data-redirect="{% url 'winchlist' %}" data-description="{{ winch.name }}"
+                data-message="Delete this winch? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
+        {% endif %}
+    </div>
 </div>
 
 <div class="row">
@@ -35,11 +42,8 @@ One winch: its details, UDP streams and logging settings together
                 {% url 'winchtableedit' winch.pk as edit_url %}
                 <button type="button" class="btn btn-outline-primary btn-sm ml-auto"
                         data-form-url="{{ edit_url }}" data-title="Edit winch">
-                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit details
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit
                 </button>
-                <button type="button" class="btn btn-outline-danger btn-sm delete-button ml-2" data-url="{% url 'winchtabledelete' winch.pk %}" data-mode="ajax"
-                        data-redirect="{% url 'winchlist' %}" data-description="{{ winch.name }}"
-                        data-message="Delete this winch? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>
                 {% endif %}
             </div>
             <dl class="card-body row mb-0">

@@ -955,10 +955,10 @@ class WireDetailTests(TestCase):
         self.assertContains(response, 'Unnamed tension member')
 
     def test_move_returns_to_the_wire_page(self):
-        move_url = reverse('wirelocationadd') + f'?wire={self.wire.pk}'
-        self.assertContains(self.client.get(self.url), f'data-form-url="{move_url}"')
+        move_url = reverse('wirelocationadd') + f'?wire={self.wire.pk}&action=change'
+        self.assertContains(self.client.get(self.url), f'data-form-url="{move_url.replace("&", "&amp;")}"')
         self.assertEqual(self.client.get(move_url).context['form'].initial['wireid'], self.wire.pk)
-        response = self.client.post(move_url + '&action=store', {
+        response = self.client.post(move_url, {
             'date': date.today().isoformat(), 'operator': op(), 'state': 'shore_side'})
         self.assertRedirects(response, self.url)
         self.assertIsNone(self.wire.active_winch)  # Moved off the winch.
@@ -2734,12 +2734,12 @@ class TensionMemberPageLayoutTests(TestCase):
         wire = Wire.objects.create(nsfid='0043')
         CutbackRetermination.objects.create(wire=wire, date=date(2026, 12, 1), wetendtag=8000)
         html = self.client.get(reverse('wiredetail', args=[wire.pk])).content.decode()
+        # One Change state button at the top (the State chosen decides the move), none in Moves
+        top = html[:html.index('>Details</h2>')]
+        self.assertIn('data-title="Change the state of 0043"', top)
+        self.assertIn(f'?wire={wire.pk}&amp;action=change', top)
         moves = html[html.index('>Moves</h2>'):html.index('Cutbacks and reterminations</h2>')]
-        self.assertIn('data-title="Put 0043 on a winch"', moves)
-        self.assertIn('data-title="Move 0043 to a storage drum"', moves)
-        self.assertIn('data-title="Retire 0043"', moves)
-        self.assertIn('Put on a winch', moves)
-        self.assertNotIn('data-title="Record move of 0043"', html[:html.index('>Moves</h2>')])
+        self.assertNotIn('<button', moves)
         cutbacks = html[html.index('Cutbacks and reterminations</h2>'):html.index('>Break tests</h2>')]
         self.assertEqual(re.findall(r'<th scope="col">([^<]+)</th>', cutbacks),
                          ['Date', 'Operator', 'Cut end', 'Length after', 'Termination', 'Notes'])

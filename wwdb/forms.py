@@ -1,7 +1,7 @@
 from django import forms
 
 from wwdb import equipment_history, equipment_state, formats
-from wwdb.equipment_state import NOT_IN_USE, OUT_FOR_SERVICE, RETIRED, SHORE_SIDE
+from wwdb.equipment_state import IN_USE, NOT_IN_USE, OUT_FOR_SERVICE, RETIRED, SHORE_SIDE
 from .models import *
 from bootstrap_datepicker_plus.widgets import DatePickerInput, DateTimePickerInput
 from django.forms.widgets import HiddenInput
@@ -889,6 +889,39 @@ class EquipmentMoveMixin:
                 else:
                     setattr(self.instance, name, empty)
 
+    def setup_change(self, in_use_label, place_fields, store_labels=None):
+        """Action 'change' (the equipment page's Change state): one State dropdown decides the
+        move. `in_use_label` names in use, which puts it somewhere (install): `place_fields`
+        (where it goes) show only for that, and are needed then. Retired retires it; the
+        others take it off its holder (store), with `store_labels` naming them if given."""
+        unheld = [(value, (store_labels or {}).get(value, label))
+                  for value, label in equipment_state.UNHELD_CHOICES]
+        self.setup_states([(IN_USE, in_use_label)] + unheld + [(RETIRED, 'Retired')])
+        self.fields['state'].label = 'State'
+        self.change_place_fields = place_fields
+        for name in place_fields:
+            field = self.fields[name]
+            field.required = False
+            field.required_when_shown = True
+            field.show_when = f'state={IN_USE}'
+
+    def resolve_change(self, cleaned):
+        """For action 'change': become the move the chosen state makes (install, store or
+        retire) and keep only that move's fields. False if where it goes is missing."""
+        if self.action != 'change':
+            return True
+        state = cleaned.get('state')
+        self.action = {IN_USE: 'install', RETIRED: 'retire'}.get(state, 'store')
+        if self.action == 'install':
+            missing = [name for name in self.change_place_fields if cleaned.get(name) in (None, '')]
+            for name in missing:
+                self.add_error(name, 'Choose where it goes.')
+            cleaned['state'] = ''  # in its holder's state (equipment_state)
+            return not missing
+        for name in self.change_place_fields:
+            cleaned[name] = None if name in self._meta.fields else ''
+        return True
+
     @staticmethod
     def refuse_retired(equipment, before):
         """Nothing moves retired equipment: undoing its retirement brings it back."""
@@ -916,6 +949,8 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
     action 'store': off any winch, onto a storage drum: not in use, shore-side or out for
     service (who sent it, and when it's expected back).
     action 'retire': off any drum, for good.
+    action 'change' (its page's Change state): the State chosen decides which of those it is
+    (setup_change).
     wire / winch: what the page it was opened from decides, locked.
     Editing: the date (within its neighbours), operator and notes only (and when it's out for
     service, who sent it and when it's expected back)."""
@@ -942,7 +977,12 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
         super().__init__(*args, **kwargs)
         self.action = 'edit' if self.instance.pk else action
         self.displaced = None  # the tension member this move takes off its winch
-        self.setup_states()
+        if self.action == 'change':
+            self.setup_change('On a winch', ['winch'], store_labels={
+                NOT_IN_USE: 'On a storage drum, aboard (not in use)', SHORE_SIDE: 'On a storage drum, shore-side',
+                OUT_FOR_SERVICE: 'Out for service'})
+        else:
+            self.setup_states()
         if self.action in ('store', 'retire'):
             del self.fields['winch']
             if self.action == 'store':
@@ -991,6 +1031,9 @@ class WireLocationForm(EquipmentMoveMixin, TensionMemberRecordForm):
             self.clean_states(cleaned, when)
             self.check_history(when, None)
             return cleaned
+        if not self.resolve_change(cleaned):
+            return cleaned
+        winch = cleaned.get('winch')
         if self.action == 'store' and not cleaned.get('state'):
             return cleaned
         state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
@@ -1178,6 +1221,8 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
     sheave and those after it move down one, listed with it and confirmed before saving.
     action 'store': off its winch, not in use, shore-side or out for service (equipment_state).
     action 'retire': off its winch, for good.
+    action 'change' (its page's Change state): the State chosen decides which of those it is
+    (setup_change).
     sheave / winch: what the page it was opened from decides, locked. From a winch's page
     (winch, no sheave), only sheaves not on another winch are offered.
     Editing: the date (within its neighbours) and notes only (and when it's out for service,
@@ -1206,7 +1251,11 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
         self.fields['sheave'].label_from_instance = sheave_label
         self.fields['winch'].queryset = active_or_current(Winch, self.instance, 'winch')
         self.fields['date'].required = True
-        self.setup_states()
+        if self.action == 'change':
+            self.setup_change('On a winch', ['winch', 'position'])
+            self.order_fields(['date', 'sheave', 'state', 'winch', 'position'])
+        else:
+            self.setup_states()
         if self.action == 'edit':
             if not self.instance.winch_id:
                 del self.fields['winch'], self.fields['position']
@@ -1218,9 +1267,9 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
             del self.fields['winch']
             del self.fields['position']
         else:
-            self.fields['winch'].required = True
+            self.fields['winch'].required = self.action == 'install'
             self.fields['winch'].empty_label = 'Choose a winch'
-            self.fields['position'].required = True
+            self.fields['position'].required = self.action == 'install'
             self.fields['position'].help_text = 'In the sheave train, from the winch (1). If it\'s taken, ' \
                                                 'the sheaves from there on can move down one.'
         if sheave is not None:
@@ -1238,6 +1287,9 @@ class SheaveMoveForm(EquipmentMoveMixin, ModelForm):
             self.clean_states(cleaned, when)
             self.check_history(when, None)
             return cleaned
+        if not self.resolve_change(cleaned):
+            return cleaned
+        winch, position = cleaned.get('winch'), cleaned.get('position')
         state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
         self.instance.state = state
         self.clean_states(cleaned, when)
@@ -1330,6 +1382,8 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
     action 'store': out of its winch or sheave: not in use, shore-side or out for service
     (equipment_state; out for service is where calibrations happen).
     action 'retire': out of its winch or sheave, for good.
+    action 'change' (its page's Change state): the State chosen decides which of those it is
+    (setup_change).
     load_cell / winch / sheave: what the page it was opened from decides, locked.
     Editing: the date (within its neighbours) and notes only (and when it's out for service,
     who sent it and when it's expected back)."""
@@ -1353,7 +1407,11 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         self.fields['load_cell'].queryset = active_or_current(LoadCell, self.instance, 'load_cell')
         self.fields['load_cell'].label_from_instance = lambda cell: f'{cell} ({cell.place})'
         self.fields['date'].required = True
-        self.setup_states()
+        if self.action == 'change':
+            self.setup_change('Installed in a winch or sheave', ['place'])
+            self.order_fields(['date', 'load_cell', 'state', 'place'])
+        else:
+            self.setup_states()
         if self.action == 'edit':
             move = self.instance
             value = f'winch:{move.winch_id}' if move.winch_id else f'sheave:{move.sheave_id}' if move.sheave_id else ''
@@ -1397,6 +1455,8 @@ class LoadCellMoveForm(EquipmentMoveMixin, ModelForm):
         if self.action == 'edit':
             self.clean_states(cleaned, when)
             self.check_history(when, None)
+            return cleaned
+        if not self.resolve_change(cleaned):
             return cleaned
         state = {'install': '', 'retire': RETIRED}.get(self.action, cleaned.get('state'))
         self.instance.state = state

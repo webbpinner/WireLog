@@ -7,9 +7,9 @@ rule that a tension member is used only while installed on a winch, one at a tim
 {% block content %}
 <p class="text-muted">
     A tension member is used only while it's installed on a winch, and a winch holds one at a time.
-    New casts and wire moves are checked when they're entered. These are older records, or ones that
+    New casts and transfers are checked when they're entered. These are older records, or ones that
     had to be let through, such as an automatic cast on a winch with no tension member.
-    Nothing here is changed automatically: fix the wire moves or the casts.
+    Nothing here is changed automatically: fix the transfers or the casts.
 </p>
 
 <h2 class="h5 mt-4">Casts</h2>
@@ -49,7 +49,7 @@ rule that a tension member is used only while installed on a winch, one at a tim
     {% endfor %}
     </tbody>
 </table>
-<p class="small text-muted">Record the move that took the earlier tension member off (Maintenance › Wire moves).</p>
+<p class="small text-muted">Record the move that took the earlier tension member off (Maintenance › Transfers).</p>
 {% else %}
 <p class="text-success">No winch has more than one tension member on it at once.</p>
 {% endif %}

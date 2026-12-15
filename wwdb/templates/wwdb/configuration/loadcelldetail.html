@@ -16,17 +16,11 @@ installs and its calibrations.
     <h1 class="mb-0">{{ cell.name }}</h1>
     {% include "wwdb/includes/state_badge.html" %}
     <div class="ml-auto d-flex" style="gap: 8px">
-        {% if not state.is_retired %}
-        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}"
-                data-title="Install or move {{ cell }}"><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i> Install or move</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;remove=1"
-                data-title="{% if install.winch or install.sheave %}Take out{% else %}Change the state of{% endif %} {{ cell }}"><i class="bi bi-box-arrow-left" aria-hidden="true"></i> {% if install.winch or install.sheave %}Take out{% else %}Change state{% endif %}</button>
-        <button type="button" class="btn btn-outline-danger btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;retire=1"
-                data-title="Retire {{ cell }}"><i class="bi bi-x-octagon" aria-hidden="true"></i> Retire</button>
+        {% if user.is_authenticated and not state.is_retired %}
+        <button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcellmove_add' %}?load_cell={{ cell.pk }}&amp;action=change"
+                data-title="Change the state of {{ cell }}">Change state</button>
         {% endif %}
-        {% if user.is_superuser %}<button type="button" class="btn btn-outline-primary btn-sm" data-form-url="{% url 'loadcell_edit' cell.pk %}"
-                data-title="Edit {{ cell }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit details</button>
-        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'loadcell_delete' cell.pk %}" data-mode="ajax"
+        {% if user.is_superuser %}<button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'loadcell_delete' cell.pk %}" data-mode="ajax"
                         data-redirect="{% url 'loadcelllist' %}" data-description="{{ cell }}"
                         data-message="Delete this load cell? Only one with no history can be deleted: once it has been used, retire it instead."><i class="bi bi-trash" aria-hidden="true"></i> Delete</button>{% endif %}
     </div>
@@ -35,7 +29,13 @@ installs and its calibrations.
 <div class="row">
     <div class="col-md-6 mb-4">
         <div class="card h-100">
-            <h2 class="card-header h5">Details</h2>
+            <div class="card-header d-flex align-items-center">
+                <h2 class="h5 mb-0">Details</h2>
+                {% if user.is_superuser %}
+                <button type="button" class="btn btn-outline-primary btn-sm ml-auto" data-form-url="{% url 'loadcell_edit' cell.pk %}"
+                        data-title="Edit {{ cell }}"><i class="bi bi-pencil" aria-hidden="true"></i> Edit</button>
+                {% endif %}
+            </div>
             <dl class="card-body row mb-0">
                 <dt class="col-sm-5 font-weight-normal text-muted">Serial number</dt><dd class="col-sm-7">{{ cell.serial_number|default:"—" }}</dd>
                 <dt class="col-sm-5 font-weight-normal text-muted">Manufacturer</dt><dd class="col-sm-7">{{ cell.manufacturer|default:"—" }}</dd>

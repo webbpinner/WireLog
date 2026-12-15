@@ -268,14 +268,16 @@ def loadcell_delete(request, pk):
 
 def loadcellmove_add(request):
     """Install a load cell in a winch or a sheave without one, or take it out to storage
-    (?remove=1) (equipment_history: at the end of its history). ?winch= or ?sheave=: installing
+    (?remove=1), or retire it (?retire=1); ?action=change (its page's Change state): the state
+    chosen decides (equipment_history: at the end of its history). ?winch= or ?sheave=: installing
     there, locked; ?load_cell=: that load cell, locked. Saving returns to the winch or sheave
     page it came from."""
     def chosen(name, model):
         pk = request.GET.get(name, '')
         return model.objects.filter(pk=pk).first() if pk.isdigit() else None
     cell, winch, sheave = chosen('load_cell', LoadCell), chosen('winch', Winch), chosen('sheave', Sheave)
-    action = 'retire' if request.GET.get('retire') else 'store' if request.GET.get('remove') else 'install'
+    action = ('change' if request.GET.get('action') == 'change' else 'retire' if request.GET.get('retire')
+              else 'store' if request.GET.get('remove') else 'install')
     initial = {'date': date.today()}
     form = LoadCellMoveForm(request.POST or None, initial=initial, action=action, load_cell=cell,
                             winch=winch if action == 'install' else None,
@@ -287,7 +289,9 @@ def loadcellmove_add(request):
         move.enteredby = request.user
         move.save()
         return redirect(loadcell_return_url(request, reverse('loadcelldetail', args=[move.load_cell_id])))
-    if action == 'store':
+    if action == 'change':
+        title = f'Change the state of {cell}' if cell else 'Change the state of a load cell'
+    elif action == 'store':
         title = f'Take out {cell}' if cell else 'Take out a load cell'
     elif action == 'retire':
         title = f'Retire {cell}' if cell else 'Retire a load cell'
@@ -327,18 +331,20 @@ def loadcellmove_delete(request, pk):
 
 def sheavemove_add(request):
     """Move a sheave (equipment_history: at the end of its history): onto a winch at a
-    position, or into storage (?remove=1). ?winch= (Assign sheave on the winch page): that
+    position, or into storage (?remove=1), or retired (?retire=1); ?action=change (its page's
+    Change state): the state chosen decides. ?winch= (Assign sheave on the winch page): that
     winch, locked, at the next free position, offering sheaves not on another winch.
     ?sheave= (its page, or Remove): that sheave, locked, starting where it is now."""
     winch = Winch.objects.filter(pk=request.GET['winch']).first() if request.GET.get('winch', '').isdigit() else None
     sheave_id = request.GET.get('sheave', '')
     sheave = Sheave.objects.filter(pk=sheave_id).first() if sheave_id.isdigit() else None
-    action = 'retire' if request.GET.get('retire') else 'store' if request.GET.get('remove') else 'install'
+    action = ('change' if request.GET.get('action') == 'change' else 'retire' if request.GET.get('retire')
+              else 'store' if request.GET.get('remove') else 'install')
     initial = {'date': date.today()}
     if action == 'install' and winch is not None:
         train = winch.sheave_train()
         initial['position'] = max((s.position or 0 for s in train), default=0) + 1
-    elif action == 'install' and sheave is not None:
+    elif action in ('install', 'change') and sheave is not None:
         # Moving it: start from where it is now, to change
         now = sheave.current_move
         if now is not None and now.winch_id:
@@ -355,7 +361,9 @@ def sheavemove_add(request):
                 shifted.save()  # the sheaves after it first, so no position holds two
             move.save()
         return redirect(sheave_return_url(request, reverse('sheavedetail', args=[move.sheave_id])))
-    if action == 'store':
+    if action == 'change':
+        title = f'Change the state of {sheave}' if sheave else 'Change the state of a sheave'
+    elif action == 'store':
         title = f'Remove {sheave}' if sheave else 'Remove a sheave'
     elif action == 'retire':
         title = f'Retire {sheave}' if sheave else 'Retire a sheave'
@@ -1257,9 +1265,7 @@ def wirelocationlist(request):
     context = {
         'wirelocations': wirelocations,
         'undoable': undoable(wirelocations, lambda move: move.wireid_id),
-        'install_url': reverse('wirelocationadd'),
-        'store_url': reverse('wirelocationadd') + '?action=store',
-        'retire_url': reverse('wirelocationadd') + '?action=retire',
+        'state_url': reverse('wirelocationadd') + '?action=change',
         }
 
     return render(request, 'wwdb/inventories/wirelocationlist.html', context=context)
@@ -1267,12 +1273,13 @@ def wirelocationlist(request):
 def wirelocationadd(request):
     """Record a tension member move (equipment_history: at the end of its history).
     ?action=store: onto a storage drum (in a state: equipment_state); ?action=retire: retired,
-    off any drum; otherwise onto a winch. ?wire= and ?winch=: decided by
+    off any drum; ?action=change (its page's Change state): the state chosen decides;
+    otherwise onto a winch. ?wire= and ?winch=: decided by
     the page it was opened from (the wire page, a winch, a refused cast), and locked. Saving
     returns to the wire's page, or the moves list."""
     wire = Wire.objects.filter(pk=request.GET['wire']).first() if request.GET.get('wire', '').isdigit() else None
     winch = Winch.objects.filter(pk=request.GET['winch']).first() if request.GET.get('winch', '').isdigit() else None
-    action = request.GET.get('action') if request.GET.get('action') in ('store', 'retire') else 'install'
+    action = request.GET.get('action') if request.GET.get('action') in ('store', 'retire', 'change') else 'install'
     form = WireLocationForm(request.POST or None, action=action, wire=wire, winch=winch)
     if request.method == 'POST' and form.is_valid():
         move = form.save(commit=False)
@@ -1286,7 +1293,9 @@ def wirelocationadd(request):
         if wire:
             return redirect('wiredetail', wire.pk)
         return redirect('wirelocationlist')
-    if action == 'store':
+    if action == 'change':
+        title = f'Change the state of {wire}' if wire else 'Change the state of a tension member'
+    elif action == 'store':
         title = f'Move {wire} to a storage drum' if wire else 'Move a tension member to a storage drum'
     elif action == 'retire':
         title = f'Retire {wire}' if wire else 'Retire a tension member'
@@ -1466,9 +1475,7 @@ def wiredetail(request, pk):
         'lubrications': Lubrication.objects.filter(wire=wire).select_related('lubricationtype').order_by('-date', '-id'),
         'lubrication_due': LubricationDue(wire) if wire.status else None,
         'wire_pool_interval': LUBRICATION_INTERVAL_MONTHS,
-        'move_url': reverse('wirelocationadd') + f'?wire={wire.pk}',
-        'store_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=store',
-        'retire_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=retire',
+        'state_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=change',
         'min_factor_of_safety': MIN_FACTOR_OF_SAFETY,
         'cutback_url': reverse('cutbackreterminationadd') + f'?wire={wire.pk}',
         'lubrication_url': reverse('lubricationadd') + f'?wire={wire.pk}',
@@ -1490,8 +1497,7 @@ def wireedit(request, id):
         'move': wire.active_wire_location,
         'cutback': wire.active_wire_cutback,
         'break_test': wire.active_break_test,
-        'move_url': reverse('wirelocationadd') + f'?wire={wire.pk}',
-        'store_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=store',
+        'move_url': reverse('wirelocationadd') + f'?wire={wire.pk}&action=change',
         'cutback_url': reverse('cutbackreterminationadd') + f'?wire={wire.pk}',
         'breaktest_url': reverse('breaktestadd') + f'?wire={wire.pk}',
     })
