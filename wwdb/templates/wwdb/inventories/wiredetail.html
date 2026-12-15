@@ -108,7 +108,7 @@ been used, and its history (views.wiredetail).
             {% if rope %}
             <dl class="card-body row mb-0">
                 <dt class="col-6 font-weight-normal text-muted">Name</dt>
-                <dd class="col-6">{{ rope.name|default:"—" }}</dd>
+                <dd class="col-6"><a href="{% url 'wireropedetail' rope.pk %}">{{ rope.name|default:"Unnamed" }}</a></dd>
                 <dt class="col-6 font-weight-normal text-muted">Diameter</dt>
                 <dd class="col-6">{% if rope.diameter is not None %}{{ rope.diameter_display }} in{% else %}—{% endif %}</dd>
                 <dt class="col-6 font-weight-normal text-muted">Construction</dt>

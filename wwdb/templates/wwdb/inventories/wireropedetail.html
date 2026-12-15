@@ -1,0 +1,95 @@
+{% extends "wwdb/base.html" %}
+{% comment %}
+One wire type (views.wireropedetail), laid out like the equipment pages: Edit in the
+Details header, Delete at the top right (refused while tension members are of it).
+{% endcomment %}
+{% block content %}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb bg-transparent px-0">
+        <li class="breadcrumb-item">Setup</li>
+        <li class="breadcrumb-item"><a href="{% url 'wireropedatalist' %}">Wire types</a></li>
+        <li class="breadcrumb-item active" aria-current="page">{{ rope.name|default:"Unnamed" }}</li>
+    </ol>
+</nav>
+
+<div class="d-flex flex-wrap align-items-center mb-4" style="gap: 12px">
+    <h1 class="mb-0">{{ rope.name|default:"Unnamed" }}</h1>
+    {% if rope.cabletype %}<span class="text-muted">{{ rope.get_cabletype_display }}</span>{% endif %}
+    {% if user.is_superuser %}
+    <div class="ml-auto d-flex" style="gap: 8px">
+        <button type="button" class="btn btn-outline-danger btn-sm delete-button" data-url="{% url 'wireropedatadelete' rope.pk %}"
+                data-mode="ajax" data-redirect="{% url 'wireropedatalist' %}" data-description="{{ rope.name }}"
+                data-message="Delete this wire type? One that tension members are of can't be deleted.">
+            <i class="bi bi-trash" aria-hidden="true"></i> Delete
+        </button>
+    </div>
+    {% endif %}
+</div>
+
+<div class="row">
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex align-items-center">
+                <h2 class="h5 mb-0">Details</h2>
+                {% if user.is_superuser %}
+                <button type="button" class="btn btn-outline-primary btn-sm ml-auto"
+                        data-form-url="{% url 'wireropedataedit' rope.pk %}" data-title="Edit wire type">
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit
+                </button>
+                {% endif %}
+            </div>
+            <dl class="card-body row mb-0">
+                <dt class="col-6 font-weight-normal text-muted">Cable type</dt>
+                <dd class="col-6">{{ rope.get_cabletype_display|default:"—" }}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Diameter</dt>
+                <dd class="col-6">{% if rope.diameter is not None %}{{ rope.diameter_display }} in{% else %}—{% endif %}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Largest wire diameter</dt>
+                <dd class="col-6">{% if rope.largest_wire_diameter is not None %}{{ rope.largest_wire_diameter.normalize }} in{% else %}—{% endif %}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Construction</dt>
+                <dd class="col-6">{{ rope.construction|default:"—" }}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Nominal breaking load</dt>
+                <dd class="col-6">{% if rope.nominalbreakingload is not None %}{{ rope.nominalbreakingload }} lbf{% else %}—{% endif %}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Weight per foot</dt>
+                <dd class="col-6">{% if rope.weightperfoot is not None %}{{ rope.weightperfoot }} lb/ft{% else %}—{% endif %}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Manufacturer</dt>
+                <dd class="col-6">{{ rope.manufacturer|default:"—" }}</dd>
+                <dt class="col-6 font-weight-normal text-muted">Part number</dt>
+                <dd class="col-6 mb-0">{{ rope.manufacturerpartnumber|default:"—" }}</dd>
+            </dl>
+            {% if not rope.cabletype %}
+            <div class="card-footer bg-transparent border-0 pt-0 small text-danger">
+                No cable type: RVSS Appendix A's tables can't be chosen for tension members of this type.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100">
+            <h2 class="card-header h5">Tension members</h2>
+            {% if wires %}
+            <div class="table-responsive">
+                <table class="table table-sm mb-0">
+                    <thead><tr><th scope="col">ID</th><th scope="col">On</th><th scope="col">State</th></tr></thead>
+                    <tbody>
+                    {% for wire in wires %}
+                    <tr>
+                        <td><a href="{% url 'wiredetail' wire.pk %}">{{ wire.nsfid|default:"Unnamed" }}</a></td>
+                        {% with move=wire.active_wire_location %}
+                        <td>{% if move.winch %}<a href="{% url 'winchdetail' move.winch.pk %}">{{ move.winch }}</a>{% elif move and move.state != 'retired' %}<span class="text-muted">Storage drum</span>{% endif %}</td>
+                        {% endwith %}
+                        <td>{% include "wwdb/includes/state_badge.html" with state=wire.state %}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="card-body text-muted mb-0">No tension members of this type.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% include "wwdb/includes/delete_modal.html" with mode="ajax" admin_message="You must be logged in as an admin to delete a wire type." %}
+{% endblock content %}

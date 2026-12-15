@@ -15,28 +15,20 @@
             <th>Name</th>
             <th>Diameter (in)</th>
             <th>Construction</th>
-            <th>Manufacturer</th>
-            <th class="actions-col all" data-orderable="false">Actions</th>
+            <th>Cable type</th>
         </tr>
     </thead>
     <tbody>
     {% for wire in wireropes %}
     <tr>
-        <td>{{ wire.name|default:"" }}</td>
+        <td><a href="{% url 'wireropedetail' wire.pk %}">{{ wire.name|default:"Unnamed" }}</a></td>
         <td>{{ wire.diameter_display }}</td>
         <td>{{ wire.construction|default:"" }}</td>
-        <td>{{ wire.manufacturer|default:"" }}</td>
-        <td class="actions-col">
-            {% url 'wireropedataedit' wire.pk as edit_url %}
-            {% url 'wireropedatadelete' wire.pk as delete_url %}
-            {% include "wwdb/includes/row_actions.html" with edit_title="Edit wire type" description=wire.name %}
-        </td>
+        <td>{{ wire.get_cabletype_display|default:"" }}</td>
     </tr>
     {% endfor %}
     </tbody>
 </table>
-
-{% include "wwdb/includes/delete_modal.html" with mode="ajax" admin_message="You must be logged in as an admin to delete this wire type." %}
 
 <script>
 $(function () {

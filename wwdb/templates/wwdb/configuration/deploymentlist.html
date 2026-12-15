@@ -1,20 +1,40 @@
 {% extends "wwdb/base.html" %}
+{% comment %}
+Setup › Deployment types (views.deploymentlist). A name opens its edit dialog, with
+Delete inside it for admins (static/js/edit-modal.js).
+{% endcomment %}
 {% block content %}
 <div class="table-actions">
 {% url 'deploymenttableadd' as add_url %}
 {% include "wwdb/includes/add_button.html" with label="Add deployment type" %}
 </div>
-{% include "wwdb/configuration/deploymenttablelist.html" %}
+<table id="table" class="display nowrap" style="width:100%">
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Equipment</th>
+            <th>Status</th>
+            <th>Notes</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for deployment in deployment %}
+    <tr>
+        {% url 'deploymenttableedit' deployment.pk as edit_url %}
+        <td><a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit deployment type"
+               data-delete-url="{% url 'deploymenttabledelete' deployment.pk %}" data-delete-description="{{ deployment.name }}"
+               data-delete-message="Delete this deployment type? One that casts use can't be deleted: mark it inactive instead.">{{ deployment.name }}</a></td>
+        <td>{{ deployment.equipment|default:"" }}</td>
+        <td>{% if deployment.status %}<span class="badge badge-success">Active</span>{% else %}<span class="badge badge-secondary">Inactive</span>{% endif %}</td>
+        <td>{{ deployment.notes|default:"" }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
+{% include "wwdb/includes/delete_modal.html" with mode="ajax" admin_message="You must be logged in as an admin to delete a deployment type." %}
 
 <script>
-$(document).ready(function () {
-    $('#config-table').DataTable({
-        responsive: true,
-        scrollX: true,
-        order: [[0, 'asc']]
-    });
-});
+$(function () { window.initFixedHeaderTable('#table', { order: [[0, 'asc']] }); });
 </script>
 {% endblock content %}

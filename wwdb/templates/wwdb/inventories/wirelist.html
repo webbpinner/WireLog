@@ -29,7 +29,7 @@
     {% for wire in wires %}
     <tr>
         <td><a href="{% url 'wiredetail' wire.pk %}">{{ wire.nsfid|default:"Unnamed" }}</a></td>
-        <td>{{ wire.wirerope|default:"" }}</td>
+        <td>{% if wire.wirerope %}<a href="{% url 'wireropedetail' wire.wirerope.pk %}">{{ wire.wirerope }}</a>{% endif %}</td>
         <td>{{ wire.active_length|default:"" }}</td>
         {% with move=wire.active_wire_location %}
         <td>{% if move.winch %}<a href="{% url 'winchdetail' move.winch.pk %}">{{ move.winch }}</a>{% elif move and move.state != 'retired' %}<span class="text-muted">Storage drum</span>{% endif %}</td>

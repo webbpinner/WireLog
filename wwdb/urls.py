@@ -47,6 +47,8 @@ urlpatterns = [
     path('configuration/lubricationtypes/<int:pk>/delete/', views.lubricationtypedelete, name='lubricationtypedelete'),
     path('configuration/deployments/', views.deploymentlist, name='deploymentlist'),
     path('configuration/vessel/', views.sitesettings, name='sitesettings'),
+    path('configuration/vessel/edit/', views.sitesettingsedit, name='sitesettingsedit'),
+    path('configuration/integrations/', views.integrations, name='integrations'),
     path('configuration/winches/', views.winchlist, name='winchlist'),
     path('configuration/winches/<int:pk>/', views.winchdetail, name='winchdetail'),
     # A wire's factor of safety is edited with the wire (Equipment > Tension members).
@@ -96,6 +98,7 @@ urlpatterns = [
     path('inventories/winch/<int:pk>/edit/', RedirectView.as_view(pattern_name='winchdetail')),
     path('inventories/winchlist/', RedirectView.as_view(pattern_name='winchlist')),
     path('inventories/wireropedatalist/', views.wireropedatalist, name='wireropedatalist'),
+    path('inventories/wireropedata/<int:pk>/', views.wireropedetail, name='wireropedetail'),
     path('inventories/wireropedata/<int:id>/edit/', views.wireropedataedit, name='wireropedataedit'),
     path('inventories/wireropedataadd/', views.wireropedataadd, name='wireropedataadd'),
     path('inventories/<int:id>/wireropedatadelete/', views.wireropedatadelete, name='wireropedatadelete'),

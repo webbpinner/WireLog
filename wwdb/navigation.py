@@ -45,6 +45,7 @@ SECTIONS = [
     ]),
     ('setup', 'Setup', False, [
         ('sitesettings', 'Vessel'),
+        ('integrations', 'Integrations'),
         ('operatorlist', 'Operators'),
         ('deploymentlist', 'Deployment types'),
         ('terminationtypelist', 'Termination types'),

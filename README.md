@@ -72,8 +72,8 @@ To configure by hand instead of running `setup.sh`: `cp .env.dist .env`,
 `MYSQL_ROOT_PASSWORD`.
 
 What reports say about the vessel (its name, institution and contact) is
-set in the web interface under **Setup › Vessel**. That page also shows the
-OpenVDM and file settings from `.env`, read-only.
+set in the web interface under **Setup › Vessel**. **Setup › Integrations**
+shows the OpenVDM settings from `.env`, read-only, and whether OpenVDM answers.
 
 ### 4. Start WireLog
 
@@ -250,8 +250,8 @@ OpenVDM's collection system transfers collects into the cruise package.
 
    `OPENVDM_CRUISEDATA_DIR` is the folder on the host where the CruiseData
    share is mounted; the web container sees it, read-only, at
-   `/mnt/cruisedata`. Then run `docker compose up -d`. Setup › Vessel shows
-   what WireLog is using.
+   `/mnt/cruisedata`. Then run `docker compose up -d`. Setup › Integrations
+   shows what WireLog is using.
 2. Make the folder readable from the OpenVDM server. Use any one of:
    - **rsync** (an rsync daemon on WireLog's host), in `/etc/rsyncd.conf`:
 

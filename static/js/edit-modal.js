@@ -12,6 +12,11 @@
  *   - a page with a form means the input was rejected, so the dialog shows
  *     that form again with its error messages;
  *   - anything else is reported in the dialog.
+ * A link with data-delete-url also gets a Delete button in the dialog's footer,
+ * for admins: it closes this dialog and opens the shared delete confirmation
+ * (static/js/delete-modal.js; the page includes delete_modal.html) with the
+ * link's data-delete-description and data-delete-message, deleting in the
+ * background and reloading the page.
  * Without JavaScript the add and edit pages still work on their own.
  */
 $(function () {
@@ -26,6 +31,8 @@ $(function () {
     const isSuperUser = modalEl.dataset.isSuperuser === 'true';
     let editUrl = null;
     let followRedirect = false;
+    const $delete = $('#editModalDelete');
+    let deleteFrom = null;  // the link that opened the dialog, if it can delete
 
     function showMessage(text, kind) {
         $save.prop('disabled', true);
@@ -85,6 +92,8 @@ $(function () {
         }
         editUrl = this.dataset.formUrl;
         followRedirect = 'followRedirect' in this.dataset;
+        deleteFrom = this.dataset.deleteUrl && isSuperUser ? this : null;
+        $delete.prop('hidden', !deleteFrom);
         $title.text(this.dataset.title || 'Edit');
         showLoading();
         editModal.show();
@@ -103,6 +112,24 @@ $(function () {
             .catch(function () {
                 showMessage('The server could not be reached.');
             });
+    });
+
+    // Delete: one Bootstrap 4 dialog at a time, so close this one first, then
+    // hand over to the delete dialog through a stand-in .delete-button.
+    $delete.on('click', function () {
+        const from = deleteFrom;
+        if (!from) {
+            return;
+        }
+        $(modalEl).one('hidden.bs.modal', function () {
+            const $proxy = $('<button type="button" class="delete-button" hidden>')
+                .attr({'data-url': from.dataset.deleteUrl, 'data-mode': 'ajax',
+                       'data-description': from.dataset.deleteDescription || '',
+                       'data-message': from.dataset.deleteMessage || ''})
+                .appendTo(document.body);
+            $proxy.trigger('click').remove();
+        });
+        editModal.hide();
     });
 
     function save() {

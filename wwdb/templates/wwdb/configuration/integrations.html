@@ -1,0 +1,36 @@
+{% extends "wwdb/base.html" %}
+{% comment %}
+Setup › Integrations (views.integrations): a card for each tool WireLog works with,
+saying whether it's in place, and its settings. They're set in .env, so read-only.
+{% endcomment %}
+{% block content %}
+<p class="small text-muted">
+    Set in the installation's <code>.env</code> file (see <code>.env.dist</code>) and applied with
+    <code>docker compose up -d</code>. Blank: off.
+</p>
+<div class="row">
+    {% for integration in integrations %}
+    <div class="col-xl-8 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex align-items-center">
+                <h2 class="h5 mb-0">{{ integration.name }}</h2>
+                <span class="badge ml-auto {% if integration.status == 'ok' %}badge-success{% elif integration.status == 'problem' %}badge-danger{% else %}badge-secondary{% endif %}">{{ integration.status_text }}</span>
+            </div>
+            <div class="card-body">
+                <p class="small text-muted">{{ integration.purpose }}</p>
+                <dl class="row mb-0">
+                    {% for label, variable, value, problem, note in integration.settings %}
+                    <dt class="col-sm-5 font-weight-normal text-muted">{{ label }}<br><code class="small">{{ variable }}</code></dt>
+                    <dd class="col-sm-7{% if forloop.last %} mb-0{% endif %}">
+                        {% if value %}<code>{{ value }}</code>{% else %}<span class="text-muted">Not set</span>{% endif %}
+                        {% if problem %}<div class="small text-danger">{{ problem }}</div>{% endif %}
+                        {% if note %}<div class="small text-muted">{{ note }}</div>{% endif %}
+                    </dd>
+                    {% endfor %}
+                </dl>
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock content %}

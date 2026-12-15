@@ -1,43 +1,30 @@
 {% extends "wwdb/base.html" %}
-{% comment %}Setup > Vessel (views.sitesettings). Admins edit; others see it read-only.{% endcomment %}
-
+{% comment %}Setup › Vessel (views.sitesettings): what reports say about the vessel. Admins edit it in the dialog.{% endcomment %}
 {% block content %}
-{% for message in messages %}
-<div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %}" role="alert">{{ message }}</div>
-{% endfor %}
-
-<p class="text-muted">These apply to the whole installation: one WireLog runs on one vessel.</p>
-
-<form method="post" action="{% url 'sitesettings' %}">
-    {% csrf_token %}
-    {% include "wwdb/includes/form_errors.html" %}
-    {% for field in form %}
-    {% include "wwdb/includes/field.html" %}
-    {% endfor %}
-    {% if user.is_superuser %}
-    <button type="submit" class="btn btn-primary">Save</button>
-    {% else %}
-    <p class="small text-muted mb-0">Only administrators can change these settings.</p>
-    {% endif %}
-</form>
-
-<div class="card mt-4" style="max-width: 900px">
-    <div class="card-header">
-        <h2 class="h5 mb-0">OpenVDM and files</h2>
-    </div>
-    <div class="card-body">
-        <p class="small text-muted">Set in the installation's <code>.env</code> file, as WireLog's containers see
-            them (see <code>.env.dist</code>), and applied with <code>docker compose up -d</code>. Blank: off.</p>
-        <dl class="row mb-0">
-            {% for variable, label, value, purpose, problem in installation %}
-            <dt class="col-sm-4 font-weight-normal">{{ label }}<br><code class="small">{{ variable }}</code></dt>
-            <dd class="col-sm-8">
-                {% if value %}<code>{{ value }}</code>{% else %}<span class="text-muted">Not set</span>{% endif %}
-                {% if problem %}<div class="small text-danger">{{ problem }}</div>{% endif %}
-                <div class="small text-muted">{{ purpose }}</div>
-            </dd>
-            {% endfor %}
-        </dl>
+<div class="row">
+    <div class="col-lg-6 mb-4">
+        <div class="card h-100">
+            <div class="card-header d-flex align-items-center">
+                <h2 class="h5 mb-0">Vessel</h2>
+                {% if user.is_superuser %}
+                <button type="button" class="btn btn-outline-primary btn-sm ml-auto"
+                        data-form-url="{% url 'sitesettingsedit' %}" data-title="Edit vessel">
+                    <i class="bi bi-pencil" aria-hidden="true"></i> Edit
+                </button>
+                {% endif %}
+            </div>
+            <dl class="card-body row mb-0">
+                <dt class="col-5 font-weight-normal text-muted">Vessel name</dt>
+                <dd class="col-7">{{ vessel.vessel_name|default:"—" }}</dd>
+                <dt class="col-5 font-weight-normal text-muted">Operating institution</dt>
+                <dd class="col-7">{{ vessel.institution|default:"—" }}</dd>
+                <dt class="col-5 font-weight-normal text-muted">Contact email</dt>
+                <dd class="col-7 mb-0">{{ vessel.contact_email|default:"—" }}</dd>
+            </dl>
+            <div class="card-footer bg-transparent border-0 pt-0 small text-muted">
+                Shown on reports. One WireLog runs on one vessel.
+            </div>
+        </div>
     </div>
 </div>
 {% endblock content %}

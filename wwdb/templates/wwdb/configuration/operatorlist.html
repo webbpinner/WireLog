@@ -1,20 +1,42 @@
 {% extends "wwdb/base.html" %}
+{% comment %}
+Setup › Operators (views.operatorlist). A name opens its edit dialog, with Delete
+inside it for admins (static/js/edit-modal.js). WireLog's own operator, for the casts
+it starts or ends, can't be edited or deleted.
+{% endcomment %}
 {% block content %}
 <div class="table-actions">
 {% url 'operatortableadd' as add_url %}
 {% include "wwdb/includes/add_button.html" with label="Add operator" %}
 </div>
-{% include "wwdb/configuration/operatortablelist.html" %}
+<table id="table" class="display nowrap" style="width:100%">
+    <thead>
+        <tr>
+            <th>Name</th>
+            <th>Status</th>
+        </tr>
+    </thead>
+    <tbody>
+    {% for operator in winchoperator %}
+    <tr>
+        {% if operator.is_automatic %}
+        <td>{{ operator.name }} <span class="text-muted small" title="WireLog itself, for casts it starts or ends. It can't be edited or deleted.">(built in)</span></td>
+        <td><span class="badge badge-info">Automatic casts</span></td>
+        {% else %}
+        {% url 'operatortableedit' operator.pk as edit_url %}
+        <td><a href="{{ edit_url }}" data-form-url="{{ edit_url }}" data-title="Edit operator"
+               data-delete-url="{% url 'operatortabledelete' operator.pk %}" data-delete-description="{{ operator.name }}"
+               data-delete-message="Delete this operator? One who has run casts can't be deleted: mark them inactive instead.">{{ operator.name }}</a></td>
+        <td>{% if operator.status %}<span class="badge badge-success">Active</span>{% else %}<span class="badge badge-secondary">Inactive</span>{% endif %}</td>
+        {% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+</table>
 
-{% include "wwdb/includes/delete_modal.html" with admin_message="You must be logged in as an admin to delete this item." %}
+{% include "wwdb/includes/delete_modal.html" with mode="ajax" admin_message="You must be logged in as an admin to delete an operator." %}
 
 <script>
-$(document).ready(function () {
-    $('#config-table').DataTable({
-        responsive: true,
-        scrollX: true,
-        order: [[0, 'asc']]
-    });
-});
+$(function () { window.initFixedHeaderTable('#table', { order: [[0, 'asc']] }); });
 </script>
 {% endblock content %}

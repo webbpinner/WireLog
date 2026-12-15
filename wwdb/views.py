@@ -1513,29 +1513,24 @@ def wirelist(request):
     })
 
 def wireropedatalist(request):
-    wireropes = WireRopeData.objects.all()
-    
-    context = {
-        'wireropes': wireropes,
-        }
+    """Setup › Wire types: a name opens the wire type's page (wireropedetail)."""
+    return render(request, 'wwdb/inventories/wireropedatalist.html',
+                  {'wireropes': WireRopeData.objects.order_by('name')})
 
-    return render(request, 'wwdb/inventories/wireropedatalist.html', context=context)
+
+def wireropedetail(request, pk):
+    """One wire type: its details, with Edit and Delete as on the equipment pages, and the
+    tension members of it."""
+    rope = get_object_or_404(WireRopeData, pk=pk)
+    return render(request, 'wwdb/inventories/wireropedetail.html', {
+        'rope': rope, 'wires': rope.wire_set.select_related('factorofsafety').order_by('nsfid')})
 
 
 
 @require_POST
 def wireropedatadelete(request, id):
-    # Only administrators can delete wire rope data.
-    if not request.user.is_superuser:
-        return JsonResponse(
-            {'success': False,
-             'message': 'You must be logged in as an admin to delete wire rope data.'},
-            status=403,
-        )
-
-    wireropedata = get_object_or_404(WireRopeData, pk=id)
-    wireropedata.delete()
-    return HttpResponse()
+    """Admins only, and refused (with a message) while tension members are of this type."""
+    return admin_table_delete(request, WireRopeData, id, 'wire type')
 
 """
 WIRES
@@ -1706,52 +1701,63 @@ def admin_table_delete(request, model, pk, noun):
     return HttpResponse()
 
 
-def installation_settings():
-    """Setup › Vessel's read-only list of the OpenVDM and file settings from .env: (variable,
-    label, value, what it's for, a problem with it or '')."""
-    from .report_files import load_report_theme
-    theme_problem = ''
-    if settings.WIRELOG_REPORT_THEME_PATH:
-        from winch_data_processing.theme import ThemeError
+def openvdm_integration():
+    """Setup › Integrations' OpenVDM card: whether it's in place (the address answers, the
+    cruise package folder is there and writable) and its settings from .env."""
+    url, package = settings.OPENVDM_URL, settings.WIRELOG_CRUISE_PACKAGE_DIR
+    connection = url_problem = ''
+    if url:
         try:
-            load_report_theme(settings.WIRELOG_REPORT_THEME_PATH)
-        except ThemeError as error:
-            theme_problem = f"Can't be used, so reports have the standard look: {error}"
-    package = settings.WIRELOG_CRUISE_PACKAGE_DIR
-    return [
-        ('OPENVDM_URL', 'OpenVDM address', settings.OPENVDM_URL,
-         'The cruise form fills a cruise in from it.', ''),
-        ('WIRELOG_CRUISE_PACKAGE_DIR', 'Cruise package directory', package,
-         "Each cruise's report files are written here, for OpenVDM to collect.",
-         'Not found.' if package and not os.path.isdir(package) else ''),
-        ('WIRELOG_NAV_ONE_MINUTE_PATH', 'Navigation one-minute file', settings.WIRELOG_NAV_ONE_MINUTE_PATH,
-         "nav-qa-processing's file for each cruise ({cruise} is its ID): gives casts their positions. "
-         "A file uploaded on a cruise's report is used instead.", ''),
-        ('WIRELOG_REPORT_THEME_PATH', 'Report theme', settings.WIRELOG_REPORT_THEME_PATH,
-         'Page size, fonts, logo and colors for the PDF reports.', theme_problem),
-    ]
+            current = openvdm.current_cruise()
+            connection = (f'Answering: its current cruise is {current.number}.'
+                          if current and current.number else 'Answering.')
+        except openvdm.OpenVDMError as error:
+            url_problem = f"Can't be reached: {error}"
+    package_problem = ''
+    if package:
+        if not os.path.isdir(package):
+            package_problem = 'Not found.'
+        elif not os.access(package, os.W_OK):
+            package_problem = "WireLog can't write to it."
+    problems = [p for p in (url_problem, package_problem and f'Cruise package folder: {package_problem}') if p]
+    if problems:
+        status, status_text = 'problem', 'Problem'
+    elif url or package:
+        status, status_text = 'ok', 'In place'
+    else:
+        status, status_text = 'off', 'Not set up'
+    return {
+        'name': 'OpenVDM',
+        'purpose': "Fills cruises in from the ship's OpenVDM, and leaves each cruise's report files "
+                   'for an OpenVDM collection system transfer to collect.',
+        'status': status, 'status_text': status_text,
+        # (label, .env variable, value, problem, note)
+        'settings': [
+            ('Address', 'OPENVDM_URL', url, url_problem, connection),
+            ('Request timeout', 'OPENVDM_TIMEOUT', f'{settings.OPENVDM_TIMEOUT:g} s', '', ''),
+            ('Cruise package folder', 'WIRELOG_CRUISE_PACKAGE_DIR', package, package_problem, ''),
+        ],
+    }
+
+
+def integrations(request):
+    """Setup › Integrations: a card for each tool WireLog works with, saying whether it's in
+    place and showing its settings. They're set in .env, so read-only here."""
+    return render(request, 'wwdb/configuration/integrations.html',
+                  {'integrations': [openvdm_integration()]})
 
 
 def sitesettings(request):
-    """Setup > Vessel: the vessel name and operating institution, which admins edit (everyone
-    else sees them read-only), and the OpenVDM and file settings from .env, read-only."""
-    settings_obj = SiteSettings.load()
-    if request.method == 'POST':
-        if not request.user.is_superuser:
-            raise PermissionDenied
-        form = SiteSettingsForm(request.POST, instance=settings_obj)
-        if form.is_valid():
-            form.save()
-            messages.success(request, 'Vessel settings were saved.')
-            return redirect('sitesettings')
-    else:
-        form = SiteSettingsForm(instance=settings_obj)
+    """Setup › Vessel: what reports say about the vessel. Admins edit it in the dialog
+    (sitesettingsedit)."""
+    return render(request, 'wwdb/configuration/sitesettings.html', {'vessel': SiteSettings.load()})
+
+
+def sitesettingsedit(request):
     if not request.user.is_superuser:
-        for field in form.fields.values():
-            field.disabled = True
-    return render(request, 'wwdb/configuration/sitesettings.html',
-                  {'form': form, 'installation': installation_settings()},
-                  status=400 if form.errors else 200)
+        raise PermissionDenied
+    return _save_form(request, SiteSettingsForm, 'Edit vessel', 'sitesettings',
+                      instance=SiteSettings.load())
 
 
 def winchlist(request):

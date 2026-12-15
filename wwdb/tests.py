@@ -478,7 +478,8 @@ class SiteSettingsTests(TestCase):
 
     def test_admin_saves_vessel_settings(self):
         self.client.force_login(self.admin)
-        response = self.client.post(reverse('sitesettings'),
+        self.assertContains(self.client.get(reverse('sitesettings')), f'data-form-url="{reverse("sitesettingsedit")}"')
+        response = self.client.post(reverse('sitesettingsedit'),
                                     {'vessel_name': 'R/V Example', 'institution': 'Example University'})
         self.assertRedirects(response, reverse('sitesettings'))
         site = SiteSettings.load()
@@ -488,9 +489,9 @@ class SiteSettingsTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse('sitesettings'))
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, 'type="submit" class="btn btn-primary">Save')
-        self.assertTrue(all(f.disabled for f in response.context['form'].fields.values()))
-        response = self.client.post(reverse('sitesettings'), {'vessel_name': 'Hijacked'})
+        self.assertNotContains(response, reverse('sitesettingsedit'))  # No Edit button
+        self.assertEqual(self.client.get(reverse('sitesettingsedit')).status_code, 403)
+        response = self.client.post(reverse('sitesettingsedit'), {'vessel_name': 'Hijacked'})
         self.assertEqual(response.status_code, 403)
         self.assertEqual(SiteSettings.load().vessel_name, '')
 
@@ -909,7 +910,8 @@ class WireListTests(TestCase):
         self.assertContains(response, f'<td><a href="{page}">NSF-123</a></td>', html=False)  # The ID opens its page
         self.assertNotContains(response, reverse('wireedit', args=[wire.pk]))
         self.assertNotContains(response, reverse('wiredelete', args=[wire.pk]))
-        self.assertContains(response, '<td>0.322 EM - Rochester</td>', html=False)
+        rope_page = reverse('wireropedetail', args=[wire.wirerope.pk])
+        self.assertContains(response, f'<td><a href="{rope_page}">0.322 EM - Rochester</a></td>', html=False)
         winch_page = reverse('winchdetail', args=[winch.pk])
         self.assertContains(response, f'<td><a href="{winch_page}">Winch 1</a></td>', html=False)  # On links the winch
 
@@ -1007,11 +1009,11 @@ class WireTypeTests(TestCase):
         self.assertTrue(m.CONSTRUCTION.match('3x19AA'))
         self.assertFalse(m.CONSTRUCTION.match('A201592'))
 
-    def test_list_shows_name_diameter_construction_and_manufacturer(self):
+    def test_list_shows_name_diameter_construction_and_cable_type(self):
         response = self.client.get(reverse('wireropedatalist'))
         headers = re.findall(r'<th[^>]*>([^<]+)</th>', response.content.decode())
-        self.assertEqual(headers, ['Name', 'Diameter (in)', 'Construction', 'Manufacturer', 'Actions'])
-        for text in ('<td>322 EM</td>', '<td>0.322</td>', '<td>1x19</td>', '<td>Rochester</td>'):
+        self.assertEqual(headers, ['Name', 'Diameter (in)', 'Construction', 'Cable type'])
+        for text in ('>322 EM</a></td>', '<td>0.322</td>', '<td>1x19</td>'):
             self.assertContains(response, text, html=False)
 
     def test_cable_type_is_a_list(self):
@@ -3932,12 +3934,9 @@ class CastPositionsTests(TestCase):
             self.assertGreater(lay.page[0], lay.page[1])  # landscape
             pdf = self.client.get(reverse('cruise_report_file', args=[self.cruise.pk]), {'format': 'pdf'})
             self.assertTrue(pdf.content.startswith(b'%PDF'))
-            # A theme that won't load: the standard look, and Setup › Vessel says why
+            # A theme that won't load: the standard look
             theme.write_text('colour = "red"\n')
             self.assertEqual(report_theme().colors.primary, DEFAULT_THEME_PRIMARY())
-            page = self.client.get(reverse('sitesettings'))
-            self.assertContains(page, "Can&#x27;t be used, so reports have the standard look")
-            self.assertContains(page, str(theme))
 
     def test_command(self):
         from io import StringIO
@@ -4306,7 +4305,8 @@ class AutoCastsTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertTrue(WinchOperator.objects.filter(pk=wench.pk).exists())
         listing = self.client.get(reverse('operatorlist')).content.decode()
-        self.assertIn('Built in', listing)
+        self.assertIn('(built in)', listing)
+        self.assertNotIn(reverse('operatortableedit', args=[wench.pk]), listing)
 
     def test_logging_settings_save_the_automatic_cast_settings(self):
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
@@ -4911,18 +4911,32 @@ def DEFAULT_THEME_PRIMARY():
 class InstallationSettingsTests(TestCase):
     """OpenVDM and the shared files are set in .env and shown, read-only, on Setup › Vessel."""
 
-    def test_setup_shows_them_and_only_edits_the_vessel(self):
+    def test_integrations_show_openvdm_and_only_the_vessel_is_edited(self):
+        from . import openvdm
         from .forms import SiteSettingsForm
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
         self.assertEqual(list(SiteSettingsForm().fields), ['vessel_name', 'institution', 'contact_email'])
-        with self.settings(OPENVDM_URL='http://openvdm.local', WIRELOG_CRUISE_PACKAGE_DIR='/nowhere/package',
-                           WIRELOG_NAV_ONE_MINUTE_PATH='', WIRELOG_REPORT_THEME_PATH=''):
-            page = self.client.get(reverse('sitesettings')).content.decode()
+        # Not set up
+        with self.settings(OPENVDM_URL='', WIRELOG_CRUISE_PACKAGE_DIR=''):
+            page = self.client.get(reverse('integrations')).content.decode()
+        self.assertIn('Not set up', page)
+        self.assertEqual(page.count('Not set<'), 2)
+        # Set, but OpenVDM doesn't answer and the package folder isn't there
+        with self.settings(OPENVDM_URL='http://openvdm.local', WIRELOG_CRUISE_PACKAGE_DIR='/nowhere/package'), \
+                patch('wwdb.views.openvdm.current_cruise', side_effect=openvdm.OpenVDMError('no answer.')):
+            page = self.client.get(reverse('integrations')).content.decode()
         self.assertIn('<code>http://openvdm.local</code>', page)
         self.assertIn('<code class="small">WIRELOG_CRUISE_PACKAGE_DIR</code>', page)
-        self.assertIn('Not found.', page)  # the package directory isn't there
-        self.assertEqual(page.count('Not set'), 2)
+        self.assertIn('>Problem</span>', page)
+        self.assertIn('Can&#x27;t be reached: no answer.', page)
+        self.assertIn('Not found.', page)
         self.assertNotIn('name="openvdm_url"', page)
+        # In place: it answers with its current cruise
+        with self.settings(OPENVDM_URL='http://openvdm.local', WIRELOG_CRUISE_PACKAGE_DIR=''), \
+                patch('wwdb.views.openvdm.current_cruise', return_value=openvdm.OpenVDMCruise(number='AB2601')):
+            page = self.client.get(reverse('integrations')).content.decode()
+        self.assertIn('>In place</span>', page)
+        self.assertIn('its current cruise is AB2601', page)
 
 
 def fresh_from(environ):
