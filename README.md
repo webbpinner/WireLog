@@ -79,7 +79,8 @@ Enter the server's LAN IPv4 address when asked. The script copies
 `.env.dist` to `.env`, fills in a new Django secret key and MySQL
 passwords, and allows the site to be opened at `http://<that address>:8001`.
 It does nothing if `.env` already exists. See [Settings](#settings) for
-the rest of `.env`.
+the rest of `.env`. At the end it offers to install the status reporter
+(step 6).
 
 ### 4. Start WireLog
 
@@ -104,6 +105,8 @@ docker compose ps
 ```
 
 ### 6. Install the status reporter
+
+If you didn't let `setup.sh` install it:
 
 ```sh
 sudo ./install_status_reporter.sh

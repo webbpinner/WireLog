@@ -5653,3 +5653,42 @@ class GrafanaIntegrationTests(TestCase):
         self.assertIn('>Unknown</span>', card)
         self.assertIn("The logger isn't running", card)
         self.assertNotIn('Activity', card)  # no stale counts
+
+
+class DataLoggingBannerTests(SimpleTestCase):
+    """The site-wide "Data logging error" banner (context_processors.service_health_context):
+    a service down, the reporter silent, or the logger stopped. Not a winch without streams:
+    a new install has none yet."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        self.json = json
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / 'persistent').mkdir()
+        settings = override_settings(BASE_DIR=self.dir)
+        settings.enable()
+        self.addCleanup(settings.disable)
+
+    def write(self, name, age_seconds=1, **data):
+        when = (datetime.now() - timedelta(seconds=age_seconds)).isoformat()
+        (self.dir / 'persistent' / name).write_text(self.json.dumps({'updated_at': when, **data}))
+
+    def banner(self):
+        from context_processors import service_health_context
+        return service_health_context(None)['inactive_services']
+
+    def test_a_new_install_without_streams_is_fine(self):
+        self.write('host_service_status.json', services={'mysql': True, 'web': True, 'logger': True})
+        self.write('logging_status.json', streams=[])
+        self.assertEqual(self.banner(), [])
+        self.write('logging_status.json', streams=[{'port': 5000, 'listening': False}])
+        self.assertEqual(self.banner(), [])  # for System › Logging status, not the banner
+
+    def test_what_raises_it(self):
+        self.write('host_service_status.json', services={'mysql': False, 'web': True, 'logger': True})
+        self.write('logging_status.json', age_seconds=60, streams=[])
+        self.assertEqual(self.banner(), ['mysql', 'UDP logger'])
+        (self.dir / 'persistent' / 'logging_status.json').unlink()
+        self.write('host_service_status.json', age_seconds=60, services={})
+        self.assertEqual(self.banner(), ['host service status reporter', 'UDP logger status'])

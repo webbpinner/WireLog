@@ -115,3 +115,14 @@ if [ "$INSTALL" = "standalone" ]; then
     echo "MySQL password for the $(grep -E '^MYSQL_USER=' .env | cut -d= -f2 | tr -d "'") user (needed next): $(grep -E '^MYSQL_PASSWORD=' .env | cut -d= -f2 | tr -d "'")"
 fi
 echo "Every other setting is in .env, explained there: see .env.dist for the defaults."
+
+# Docker: offer to install the status reporter now, rather than as a step of its own.
+# (Stand-alone, it's installed once the services are, as the README's steps say.)
+if [ "$INSTALL" = "docker" ] && [ -t 0 ]; then
+    echo
+    read -r -p "Install the status reporter (a systemd service; asks for your sudo password)? [Y/n] " ANSWER
+    case "$ANSWER" in
+        [nN]*) echo "Install it later with: sudo ./install_status_reporter.sh" ;;
+        *) sudo ./install_status_reporter.sh ;;
+    esac
+fi

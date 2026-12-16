@@ -14,14 +14,16 @@ def cast_context(request):
 
 
 def service_health_context(request):
-    """Check container and logger health using persistent status files."""
+    """Check the services and the logger using the status files in persistent/: the
+    site-wide "Data logging error" banner."""
 
-    base_dir = Path(__file__).resolve().parent
-    persistent_dir = base_dir / "persistent"
+    from django.conf import settings
+    persistent_dir = Path(settings.BASE_DIR) / "persistent"
 
     inactive_services = []
 
-    # Check the MySQL, web and logger containers (service_status_reporter.py).
+    # Check MySQL, the web app and the logger (service_status_reporter.py: their containers,
+    # or a stand-alone install's systemd services).
     host_status_file = persistent_dir / "host_service_status.json"
 
     try:
@@ -48,7 +50,9 @@ def service_health_context(request):
     except (OSError, json.JSONDecodeError, ValueError, TypeError):
         inactive_services.append("host service status file")
 
-    # Check the Docker UDP logger heartbeat.
+    # Check the UDP logger is running: it rewrites its status file every second. Whether
+    # each stream is listening is for System › Logging status, not this banner: a new
+    # install has no streams yet, and that isn't an error.
     logger_status_file = persistent_dir / "logging_status.json"
 
     try:
@@ -65,16 +69,11 @@ def service_health_context(request):
 
         age = (datetime.now().astimezone() - status_time).total_seconds()
 
-        streams = logger_status.get("streams", [])
-        streams_active = bool(streams) and all(
-            stream.get("listening", False) for stream in streams
-        )
-
-        if age < 0 or age > 30 or not streams_active:
-            inactive_services.append("Docker logger")
+        if age < 0 or age > 30:
+            inactive_services.append("UDP logger")
 
     except (OSError, json.JSONDecodeError, ValueError, TypeError):
-        inactive_services.append("Docker logger status")
+        inactive_services.append("UDP logger status")
 
     return {
         "service_health_error": bool(inactive_services),
