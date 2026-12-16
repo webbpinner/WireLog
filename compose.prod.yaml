@@ -57,5 +57,20 @@ services:
       - mysql
     restart: unless-stopped
 
+  # The winch simulator, started and stopped by ./manage.sh simulate (never by `up`). It sends
+  # its feed to the logger on 127.0.0.1, so it uses host networking too.
+  simulator:
+    image: wire-logger-web:prod
+    build: .
+    profiles: [simulator]
+    init: true  # so docker stop stops it at once
+    command: python -u manage.py simulate_winch --demo-setup --auto-casts
+    network_mode: host
+    volumes:
+      - ./persistent:/app/persistent
+    env_file:
+      - .env
+    restart: "no"
+
 volumes:
   mysql_data:

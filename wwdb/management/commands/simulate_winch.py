@@ -25,13 +25,18 @@ tension, so every band of the live dashboard's gauge shows.
                    readings it logged into MySQL)
 
 What it makes is listed in persistent/simulator_records.json, which --clean reads.
-Run it in a container of its own, so restarting web doesn't stop it:
+Start and stop it with manage.sh, which runs it in the background on either install (a
+container of its own with Docker, so restarting web doesn't stop it; a transient systemd unit
+stand-alone):
 
-    docker compose run -d --rm --no-deps --name wirelog-simulator web \
-        python -u manage.py simulate_winch --demo-setup --auto-casts
-    docker logs -f wirelog-simulator                          # what it's doing
-    docker stop wirelog-simulator                             # stop
-    ./manage.sh simulate_winch --clean
+    ./manage.sh simulate start          # --demo-setup --auto-casts, or the options you give
+    ./manage.sh simulate status         # running or not, and what it said last
+    ./manage.sh simulate logs           # follow what it's doing
+    ./manage.sh simulate stop
+    ./manage.sh simulate clean          # stop, then --clean
+
+With no --winch it feeds seed_demo's winches when they're there, otherwise every winch with an
+enabled UDP stream. It sends to WIRELOG_SIMULATOR_HOST, or 127.0.0.1: the logger's address.
 
 Each winch is sent to its first enabled UDP stream's port as its format and device ID, so
 winches sharing a port (seed_demo's three LCI-90s on 5001) need nothing more; --port, --format
@@ -43,6 +48,7 @@ deleted by --clean.
 
 import json
 import math
+import os
 import random
 import socket
 import time
@@ -163,7 +169,8 @@ class Command(BaseCommand):
         parser.add_argument('--winch', action='append', metavar='ID[:DEPTH]',
                             help='Winch id, and optionally its casts\' depth in m; give it again for more '
                                  'winches, which take turns (default 1)')
-        parser.add_argument('--host', default='logger', help="The logger's address (default logger)")
+        parser.add_argument('--host', default=os.environ.get('WIRELOG_SIMULATOR_HOST') or '127.0.0.1',
+                            help="The logger's address (default WIRELOG_SIMULATOR_HOST, or 127.0.0.1)")
         parser.add_argument('--port', type=int, help="The winch's UDP port (default its first enabled stream's)")
         parser.add_argument('--rate', type=float, default=10, help='Readings a second, each winch (default 10)')
         parser.add_argument('--depth', type=float, default=600, help='Deepest payout, m (default 600)')
@@ -182,7 +189,7 @@ class Command(BaseCommand):
         if opts['clean']:
             return self.clean()
         feeds = []
-        for spec in opts['winch'] or ['1']:
+        for spec in opts['winch'] or self.default_winches():
             winch_id, _, depth = spec.partition(':')
             try:
                 winch = Winch.objects.filter(pk=int(winch_id)).first()
@@ -225,6 +232,19 @@ class Command(BaseCommand):
             self.stdout.write(f'Ending cast {cast.pk}, left open when the simulator last stopped.')
             self.end_cast(cast)
         self.run(feeds, opts, records)
+
+    def default_winches(self):
+        """With no --winch: seed_demo's winches when it has run, otherwise every winch; either
+        way only those with an enabled UDP stream."""
+        winches = Winch.objects.filter(udp_streams__enabled=True).distinct().order_by('pk')
+        from wwdb.management.commands import seed_demo
+        seeded = seed_demo.load_records().get('winches', [])
+        if seeded and winches.filter(pk__in=seeded).exists():
+            winches = winches.filter(pk__in=seeded)
+        if not winches.exists():
+            raise CommandError('No winch has an enabled UDP stream to simulate: run seed_demo, or add a '
+                               "stream on a winch's page, or give --winch and --port.")
+        return [str(pk) for pk in winches.values_list('pk', flat=True)]
 
     # -- The feed
 

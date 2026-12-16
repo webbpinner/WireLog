@@ -326,8 +326,8 @@ Start cast and End cast still work. The Casts page lists automatic casts that st
 need an operator or a deployment type. Winch Wench is built in: it isn't offered in
 the operator lists and can't be edited or deleted.
 
-To try it without a winch, `./manage.sh simulate_winch` sends a simulated
-feed; its module docstring has the commands.
+To try it without a winch, use the simulator (see
+[Demo data and the winch simulator](#demo-data-and-the-winch-simulator)).
 
 **Cast IDs (optional).** Each cast can carry the ship's own name for the
 cast, for example `SKQ202611S_CTD007_0821`, entered on Start cast, End cast
@@ -361,6 +361,41 @@ stream's device ID. To send a test reading from the server itself:
 ```sh
 echo "1,$(date -u '+%Y-%m-%d %H:%M:%S'),150,20,1800" | nc -u -w1 127.0.0.1 5000
 ```
+
+### Demo data and the winch simulator
+
+To see WireLog working before it's on a ship, or to show it to someone,
+fill it with demo records and feed it a simulated winch. Both commands work
+the same way on either install. **Back up first** (see [Backups](#backups)):
+the demo sits beside any real records until you remove it.
+
+```sh
+./manage.sh seed_demo           # two years of demo records, about a minute
+./manage.sh simulate start      # a live feed to the demo winches
+./manage.sh simulate status     # is it running, and what it said last
+./manage.sh simulate logs       # follow it (Ctrl-C stops following, not the simulator)
+./manage.sh simulate stop
+./manage.sh simulate clean      # stop it, and delete the casts and readings it made
+./manage.sh seed_demo --clean   # delete the demo records
+```
+
+`seed_demo` adds four winches with their tension members, sheaves and load
+cells, ten cruises, and casts with their readings. Three of the winches are
+LCI-90s sharing UDP port 5001, as on a ship. It won't seed twice: clean
+first. `--clean` deletes exactly what it added.
+
+`simulate start` runs in the background: a container of its own with
+Docker, or a systemd unit (`wirelog-simulator`) stand-alone, which asks for
+`sudo`. It keeps going until you stop it, but not past a reboot. It feeds
+the demo winches when they're there, otherwise every winch with an enabled
+UDP stream, one cast at a time. It also gives a winch with no tension member
+demo limits, and starts and ends a cast for each deployment unless the winch
+does that itself. Options after `start` replace those defaults, for example
+`./manage.sh simulate start --winch 3:800 --auto-casts`. The options are
+listed in `wwdb/management/commands/simulate_winch.py`.
+
+The simulator sends to the logger on the same machine, so the demo port
+needs no firewall rule.
 
 ### Send readings to Grafana Live (optional)
 
@@ -663,10 +698,8 @@ on Windows the warning banner stays on.
 This setup only receives UDP sent to the machine itself, so it suits trying
 WireLog out rather than logging a real winch.
 
-For something to look at, `./manage.sh seed_demo` adds a believable two
-years of equipment, cruises and casts with their readings, beside what's
-there; `./manage.sh seed_demo --clean` removes exactly that. Back up first
-(see [Backups](#backups)).
+For something to look at, see
+[Demo data and the winch simulator](#demo-data-and-the-winch-simulator).
 
 ## Development
 

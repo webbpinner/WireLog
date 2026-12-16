@@ -10,3 +10,10 @@ services:
       MYSQL_PORT: "3306"
     ports:
       - "127.0.0.1:5000-5010:5000-5010/udp"
+  # The simulator follows the logger onto the Compose network, and sends to it by name
+  simulator:
+    network_mode: !reset null
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      WIRELOG_SIMULATOR_HOST: logger

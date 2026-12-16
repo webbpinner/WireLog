@@ -7,6 +7,7 @@ Run them in the web container:
 They use a throwaway SQLite database, never persistent/winchdb.db, and do
 not touch the MySQL telemetry database.
 """
+import json
 import os
 import re
 from pathlib import Path
@@ -5469,6 +5470,148 @@ class ConformityTests(SimpleTestCase):
         # The stale copies that broke the pickers in Firefox, and Django's admin files, stay out
         self.assertFalse((self.root / 'static' / 'bootstrap_datepicker_plus').exists())
         self.assertFalse((self.root / 'static' / 'admin').exists())
+
+
+class SimulatorTests(TestCase):
+    """The winch simulator: what it feeds with no --winch, where it sends, and ./manage.sh
+    simulate, which starts and stops it in the background on either install."""
+
+    root = Path(__file__).resolve().parent.parent
+
+    def setUp(self):
+        import tempfile
+        from wwdb.management.commands import seed_demo
+        folder = Path(tempfile.mkdtemp())
+        self.seed_records = folder / 'seed_demo_records.json'
+        patcher = patch.object(seed_demo, 'RECORDS', self.seed_records)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def winch(self, name, enabled=True):
+        winch = Winch.objects.create(name=name)
+        UDPStream.objects.create(winch=winch, listen_address='0.0.0.0', port=5001,
+                                 message_format='lci90', device_id=str(winch.pk), enabled=enabled)
+        return winch
+
+    def defaults(self):
+        from wwdb.management.commands.simulate_winch import Command
+        return Command().default_winches()
+
+    def test_with_no_winch_it_feeds_every_winch_with_an_enabled_stream(self):
+        hydro, trawl = self.winch('Hydro'), self.winch('Trawl')
+        self.winch('Portable', enabled=False)
+        Winch.objects.create(name='No stream')
+        self.assertEqual(self.defaults(), [str(hydro.pk), str(trawl.pk)])
+
+    def test_with_no_winch_it_feeds_seed_demos_winches_when_seeded(self):
+        self.winch('Ship winch')
+        seeded = self.winch('Demo hydro')
+        self.seed_records.write_text(json.dumps({'winches': [seeded.pk, 999]}))
+        self.assertEqual(self.defaults(), [str(seeded.pk)])
+
+    def test_with_no_winch_to_feed_it_says_what_to_do(self):
+        from django.core.management.base import CommandError
+        with self.assertRaisesMessage(CommandError, 'run seed_demo'):
+            self.defaults()
+
+    def test_it_sends_to_the_logger_on_this_machine_unless_told(self):
+        from wwdb.management.commands.simulate_winch import Command
+        with patch.dict(os.environ, {'WIRELOG_SIMULATOR_HOST': ''}):
+            self.assertEqual(Command().create_parser('manage.py', 'simulate_winch').parse_args([]).host,
+                             '127.0.0.1')
+        with patch.dict(os.environ, {'WIRELOG_SIMULATOR_HOST': 'logger'}):
+            self.assertEqual(Command().create_parser('manage.py', 'simulate_winch').parse_args([]).host,
+                             'logger')
+
+    def test_compose_runs_it_beside_the_logger_only_when_asked(self):
+        prod = (self.root / 'compose.prod.yaml').read_text()
+        simulator = prod[prod.index('  simulator:'):prod.index('volumes:\n  mysql_data')]
+        self.assertIn('profiles: [simulator]', simulator)  # not started by `docker compose up`
+        self.assertIn('network_mode: host', simulator)
+        self.assertIn('restart: "no"', simulator)
+        self.assertIn('init: true', simulator)
+        desktop = (self.root / 'compose.desktop.yaml').read_text()
+        self.assertIn('WIRELOG_SIMULATOR_HOST: logger', desktop)
+
+    def manage_sh(self, install, *args, running='false'):
+        """Run manage.sh with docker, sudo, systemctl and sleep stood in for: what it ran."""
+        import shutil
+        import subprocess
+        import tempfile
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copy(self.root / 'manage.sh', folder / 'manage.sh')
+        (folder / 'persistent').mkdir()
+        (folder / '.env').write_text(f'WIRELOG_INSTALL={install}\n')
+        bin_dir = folder / 'bin'
+        bin_dir.mkdir()
+        log = folder / 'calls'
+        fake = f"""#!/bin/bash
+echo "$(basename "$0") $*" >> {log}
+case "$(basename "$0") $1" in
+  "docker inspect") echo {running} ;;
+  "systemctl is-active") [ {running} = true ]; exit ;;
+esac
+exit 0
+"""
+        for name in ('docker', 'sudo', 'systemctl', 'sleep', 'journalctl'):
+            (bin_dir / name).write_text(fake)
+            (bin_dir / name).chmod(0o755)
+        result = subprocess.run(['bash', str(folder / 'manage.sh'), *args], capture_output=True, text=True,
+                                env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
+        return result, log.read_text() if log.exists() else ''
+
+    def test_manage_sh_starts_the_simulator_in_its_own_container(self):
+        _, calls = self.manage_sh('docker', 'simulate', 'start')
+        self.assertIn('docker compose --progress quiet run --detach --no-deps --name wirelog-simulator simulator '
+                      'python -u manage.py simulate_winch --demo-setup --auto-casts', calls)
+        _, calls = self.manage_sh('docker', 'simulate', 'start', '--winch', '3:800')
+        self.assertIn('simulate_winch --winch 3:800\n', calls)
+        # One that stops at once shows why, and is removed
+        result, calls = self.manage_sh('docker', 'simulate', 'start')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('The simulator stopped:', result.stdout)
+        self.assertIn('docker rm wirelog-simulator', calls)
+
+    def test_manage_sh_starts_the_simulator_as_a_systemd_unit_standalone(self):
+        _, calls = self.manage_sh('standalone', 'simulate', 'start')
+        self.assertIn('sudo systemd-run --quiet --collect --unit wirelog-simulator', calls)
+        self.assertIn('/.venv/bin/python -u manage.py simulate_winch --demo-setup --auto-casts', calls)
+
+    def test_manage_sh_stops_and_cleans(self):
+        result, calls = self.manage_sh('docker', 'simulate', 'start', running='true')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('running already', result.stdout)
+        self.assertNotIn(' run --detach', calls)
+        result, calls = self.manage_sh('docker', 'simulate', 'stop', running='true')
+        self.assertIn('docker stop wirelog-simulator', calls)
+        self.assertIn('Stopped the simulator.', result.stdout)
+        _, calls = self.manage_sh('docker', 'simulate', 'clean', running='true')
+        self.assertIn('docker stop wirelog-simulator', calls)
+        self.assertIn('docker compose exec -T web python manage.py simulate_winch --clean', calls)
+        _, calls = self.manage_sh('standalone', 'simulate', 'stop', running='true')
+        self.assertIn('sudo systemctl stop wirelog-simulator', calls)
+        result, _ = self.manage_sh('docker', 'simulate', 'bogus')
+        self.assertIn('Usage: ./manage.sh simulate', result.stdout)
+
+    def test_manage_sh_knows_standalone_when_it_cant_read_env(self):
+        # Stand-alone, .env is wirelog's (mode 600); an admin running manage.sh can't read it
+        import shutil
+        import subprocess
+        import tempfile
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        shutil.copy(self.root / 'manage.sh', folder / 'manage.sh')
+        (folder / '.venv' / 'bin').mkdir(parents=True)
+        (folder / '.venv' / 'bin' / 'python').write_text('#!/bin/sh\necho "venv python $*"\n')
+        (folder / '.venv' / 'bin' / 'python').chmod(0o755)
+        (folder / 'persistent').mkdir()
+        result = subprocess.run(['bash', str(folder / 'manage.sh'), 'check'], capture_output=True, text=True)
+        self.assertIn('venv python manage.py check', result.stdout)
+
+    def test_manage_sh_still_runs_management_commands(self):
+        _, calls = self.manage_sh('docker', 'seed_demo', '--clean')
+        self.assertIn('docker compose exec -T web python manage.py seed_demo --clean', calls)
 
 
 class DeploymentTests(SimpleTestCase):

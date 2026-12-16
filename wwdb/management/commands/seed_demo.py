@@ -28,15 +28,13 @@ too). It won't seed twice: clean first.
     ./manage.sh seed_demo            # about a minute
     ./manage.sh seed_demo --clean
 
-To see the shared port live, feed it with the simulator: one for all three LCI-90s, each sent
-as its own device ID (the ids are the seeded winches', from the winch pages; the hydro winch
-starts and ends its own casts as Winch Wench). As on a ship, one wire is in the water at a time:
-the winches take turns, the others on deck meanwhile. The seeded history keeps that rule too.
+To see the shared port live, feed it with the simulator: with no --winch it sends all three
+LCI-90s, each as its own device ID (the hydro winch starts and ends its own casts as Winch
+Wench). As on a ship, one wire is in the water at a time: the winches take turns, the others
+on deck meanwhile. The seeded history keeps that rule too.
 
-    docker compose run -d --rm --no-deps --name wirelog-simulator web python -u manage.py \
-        simulate_winch --winch <hydro id>:800 --winch <trawl id>:300 --winch <deep tow id>:500 \
-        --rate 2 --idle 60 --auto-casts
-    docker stop wirelog-simulator
+    ./manage.sh simulate start
+    ./manage.sh simulate stop
 """
 
 import json

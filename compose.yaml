@@ -50,5 +50,19 @@ services:
       - .env
     restart: unless-stopped
 
+  # The winch simulator, started and stopped by ./manage.sh simulate (never by `up`)
+  simulator:
+    image: wire-logger-web:dev
+    build: .
+    profiles: [simulator]
+    init: true  # so docker stop stops it at once
+    command: python -u manage.py simulate_winch --demo-setup --auto-casts
+    network_mode: host
+    volumes:
+      - ./:/app
+    env_file:
+      - .env
+    restart: "no"
+
 volumes:
   mysql_data:
