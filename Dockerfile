@@ -11,7 +11,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-RUN DJANGO_SECRET_KEY="build-only-placeholder-not-used-at-runtime" python manage.py collectstatic --noinput
+# persistent/ is mounted over this at run time
+RUN mkdir -p persistent && DJANGO_SECRET_KEY="build-only-placeholder-not-used-at-runtime" python manage.py collectstatic --noinput
 
 EXPOSE 8000
 

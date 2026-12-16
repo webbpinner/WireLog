@@ -1,12 +1,12 @@
-# Template for the WireLog container status reporter.
+# Template for the WireLog status reporter.
 # Install it with ./install_status_reporter.sh, which fills in the
 # @@...@@ placeholders and enables the service. See that script for details.
 
 [Unit]
-Description=WireLog container status reporter
+Description=WireLog status reporter
 Documentation=file://@@WIRELOG_DIR@@/service_status_reporter.py
-After=docker.service
-Wants=docker.service
+# Docker install: the containers; stand-alone: the systemd services
+After=docker.service wirelog-web.service wirelog-logger.service
 
 [Service]
 Type=simple
@@ -14,12 +14,12 @@ User=@@WIRELOG_USER@@
 WorkingDirectory=@@WIRELOG_DIR@@
 ExecStart=@@PYTHON@@ -I @@WIRELOG_DIR@@/service_status_reporter.py
 Environment=PYTHONUNBUFFERED=1
-# WIRELOG_COMPOSE_PROJECT and WIRELOG_STATUS_INTERVAL, if set (see .env.dist)
+# WIRELOG_INSTALL, WIRELOG_COMPOSE_PROJECT and WIRELOG_STATUS_INTERVAL, if set (see .env.dist)
 EnvironmentFile=-@@WIRELOG_DIR@@/.env
 Restart=always
 RestartSec=5
 
-# The reporter only reads Docker state and writes persistent/.
+# The reporter only reads Docker or systemd state and writes persistent/.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

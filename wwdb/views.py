@@ -2395,9 +2395,9 @@ def status_age(updated_at):
 
 @user_passes_test(lambda user: user.is_superuser)
 def servicestatus(request):
-    """System › Service status: each container's state and recent log, as
-    service_status_reporter.py on the Docker host last wrote them. Unknown
-    when that report is missing or stale."""
+    """System › Service status: each service's state and recent log (its container's, or for a
+    stand-alone install its systemd unit's), as service_status_reporter.py on the host last
+    wrote them. Unknown when that report is missing or stale."""
     host_status_file = settings.BASE_DIR / 'persistent' / 'host_service_status.json'
     try:
         with open(host_status_file, 'r', encoding='utf-8') as file:
@@ -2420,6 +2420,7 @@ def servicestatus(request):
     return render(request, 'wwdb/system/servicestatus.html', {
         'services': services, 'report_age': format_age(int(age)) if age is not None else None,
         'fresh': fresh, 'stale_seconds': STATUS_STALE_SECONDS,
+        'kind': 'service' if report.get('install') == 'standalone' else 'container',
     })
 
 

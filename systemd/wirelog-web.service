@@ -1,0 +1,31 @@
+# WireLog's web app, for a stand-alone install (README: Stand-alone install).
+# Copy to /etc/systemd/system/. It expects WireLog in /opt/wirelog, run by the wirelog user,
+# with its Python environment in /opt/wirelog/.venv: to install elsewhere, change them here.
+
+[Unit]
+Description=WireLog web app
+Documentation=https://github.com/bkclarke/WireLog
+After=network-online.target mysql.service mysqld.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wirelog
+Group=wirelog
+WorkingDirectory=/opt/wirelog
+# Migrations run every time it starts, as in the Docker install
+ExecStartPre=/opt/wirelog/.venv/bin/python manage.py migrate --noinput
+# Address, port and other options from .env (systemd/gunicorn.conf.py)
+ExecStart=/opt/wirelog/.venv/bin/gunicorn --config systemd/gunicorn.conf.py wwdb_proj.wsgi:application
+Restart=always
+RestartSec=5
+
+# WireLog writes only to persistent/: records, uploads, its log and the cruise package
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/wirelog/persistent
+
+[Install]
+WantedBy=multi-user.target

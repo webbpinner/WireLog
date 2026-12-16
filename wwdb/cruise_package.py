@@ -118,7 +118,7 @@ def write_cruise(cruise):
             'written': datetime.now().isoformat(timespec='seconds'), 'files': sorted(files)}, indent=1))
     except OSError as error:
         raise PackageError(f"Can't write to {folder}: {error.strerror or error}. Check the directory "
-                           "exists in WireLog's container and WireLog can write to it.") from None
+                           "exists where WireLog runs and WireLog can write to it.") from None
     return folder, sorted(files)
 
 

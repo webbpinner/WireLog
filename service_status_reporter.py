@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 """
-Report the health of the WireLog Docker containers for the web interface.
+Report the health of WireLog's three services (MySQL, the web app and the UDP
+logger) for the web interface.
 
-Run this on the Docker host (not inside a container), from the repository
-directory, with a user that can run `docker`:
+Run this on the server itself, not inside a container, from the WireLog
+folder (install_status_reporter.sh sets it up as a systemd service):
 
     python3 service_status_reporter.py
 
-Every few seconds it checks the MySQL, web and logger containers of the
-Compose project and writes persistent/host_service_status.json, which the
-Service Status page and the site-wide warning banner read. Only the Python
-standard library and the docker CLI are required.
+Every few seconds it checks the services and writes
+persistent/host_service_status.json, which the Service Status page and the
+site-wide warning banner read. Only the Python standard library is needed,
+with the docker CLI for a Docker install, or systemctl and journalctl for a
+stand-alone one.
 
-Settings (environment variables):
+Settings (environment variables, from .env through the systemd unit):
+    WIRELOG_INSTALL           docker (default): the Compose project's containers
+                              standalone: the systemd services (systemd/)
     WIRELOG_COMPOSE_PROJECT   Compose project name (default: wirelog)
     WIRELOG_STATUS_INTERVAL   Seconds between checks (default: 5)
 """
@@ -29,6 +33,7 @@ BASE_DIR = Path(__file__).resolve().parent
 STATUS_FILE = BASE_DIR / "persistent" / "host_service_status.json"
 
 # From .env through the systemd unit (see .env.dist); blank means the default
+INSTALL = os.getenv("WIRELOG_INSTALL", "").strip().lower() or "docker"
 COMPOSE_PROJECT = os.getenv("WIRELOG_COMPOSE_PROJECT", "").strip() or "wirelog"
 INTERVAL_SECONDS = float(os.getenv("WIRELOG_STATUS_INTERVAL", "").strip() or "5")
 LOG_LINES = 50
@@ -40,22 +45,35 @@ SERVICES = {
     "logger": "logger",
 }
 
+# ... and, for a stand-alone install, to systemd units: the first one installed.
+# MySQL's is mysql on Ubuntu and mysqld on Rocky Linux and RHEL.
+UNITS = {
+    "mysql": ("mysql.service", "mysqld.service"),
+    "web": ("wirelog-web.service",),
+    "logger": ("wirelog-logger.service",),
+}
 
-def run_docker(args, timeout=10):
-    """Run a docker CLI command and return (returncode, combined output)."""
+
+def run(command, timeout=10):
+    """Run a command and return (returncode, combined output)."""
     try:
         result = subprocess.run(
-            ["docker", *args],
+            command,
             capture_output=True,
             text=True,
             timeout=timeout,
         )
     except FileNotFoundError:
-        return 127, "The docker command was not found on this host."
+        return 127, f"The {command[0]} command was not found on this host."
     except (subprocess.SubprocessError, OSError) as error:
-        return 1, f"docker {args[0]} failed: {error}"
+        return 1, f"{command[0]} {command[1]} failed: {error}"
 
     return result.returncode, (result.stdout + result.stderr).strip()
+
+
+def run_docker(args, timeout=10):
+    """Run a docker CLI command and return (returncode, combined output)."""
+    return run(["docker", *args], timeout)
 
 
 def find_container(service):
@@ -73,8 +91,9 @@ def find_container(service):
     return output.splitlines()[0]
 
 
-def container_status(service):
+def container_status(key):
     """Return (is_running, recent_logs) for a Compose service."""
+    service = SERVICES[key]
     container = find_container(service)
 
     if container is None:
@@ -96,15 +115,47 @@ def container_status(service):
     return running, f"{header}\n\n{logs or 'No recent log entries.'}"
 
 
+def find_unit(key):
+    """Return the first of a service's systemd units that is installed, or None."""
+    for unit in UNITS[key]:
+        code, state = run(["systemctl", "show", "--property=LoadState", "--value", unit])
+        if code == 0 and state == "loaded":
+            return unit
+    return None
+
+
+def unit_status(key):
+    """Return (is_running, recent_logs) for a stand-alone install's systemd service."""
+    unit = find_unit(key)
+
+    if unit is None:
+        return False, f"No {' or '.join(UNITS[key])} is installed."
+
+    # is-active exits non-zero for anything but active; its output is the state
+    _, state = run(["systemctl", "is-active", unit])
+    running = state == "active"
+
+    # Other services' logs need the systemd-journal group (README: stand-alone install)
+    _, logs = run([
+        "journalctl", "--unit", unit, "--lines", str(LOG_LINES),
+        "--no-pager", "--output", "short-iso",
+    ])
+
+    header = f"Service {unit}: {state or 'unknown'}"
+    return running, f"{header}\n\n{logs or 'No recent log entries.'}"
+
+
 def collect_status():
     services = {}
     logs = {}
 
-    for key, service in SERVICES.items():
-        services[key], logs[key] = container_status(service)
+    status = unit_status if INSTALL == "standalone" else container_status
+    for key in SERVICES:
+        services[key], logs[key] = status(key)
 
     return {
         "updated_at": datetime.now(timezone.utc).isoformat(),
+        "install": INSTALL,
         "services": services,
         "logs": logs,
     }
@@ -132,9 +183,10 @@ def write_status():
 
 
 def main():
+    watching = ("the systemd services" if INSTALL == "standalone"
+                else f"Compose project '{COMPOSE_PROJECT}'")
     print(
-        f"Reporting status of Compose project '{COMPOSE_PROJECT}' "
-        f"to {STATUS_FILE} every {INTERVAL_SECONDS:g}s",
+        f"Reporting status of {watching} to {STATUS_FILE} every {INTERVAL_SECONDS:g}s",
         flush=True,
     )
 

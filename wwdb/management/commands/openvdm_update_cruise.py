@@ -2,7 +2,7 @@
 the matching WireLog cruise's end date up to today (openvdm.update_open_cruise). Run it daily,
 e.g. from the host's crontab:
 
-    5 0 * * * cd /path/to/WireLog && docker compose exec -T web python manage.py openvdm_update_cruise
+    5 0 * * * cd /path/to/WireLog && ./manage.sh openvdm_update_cruise
 """
 
 from django.core.management.base import BaseCommand, CommandError

@@ -1,12 +1,14 @@
 #!/bin/bash
 #
-# Install the WireLog container status reporter as a systemd service.
+# Install WireLog's status reporter (service_status_reporter.py) as a systemd service.
 #
 #   sudo ./install_status_reporter.sh            install (or update) and start it
 #   sudo ./install_status_reporter.sh uninstall  stop and remove it
 #
-# The service runs as the user who invoked sudo. That user must be able to
-# run docker commands (for example, be a member of the docker group).
+# Docker install: the service runs as the user who invoked sudo, who must be able to run
+# docker commands (for example, be a member of the docker group).
+# Stand-alone install (WIRELOG_INSTALL=standalone in .env): it runs as the user that owns
+# persistent/ (wirelog), added to the systemd-journal group to read the services' logs.
 
 set -e
 
@@ -34,8 +36,15 @@ if [ "${1:-}" = "uninstall" ]; then
 fi
 
 WIRELOG_DIR="$(pwd -P)"
-WIRELOG_USER="${SUDO_USER:-}"
 PYTHON="$(command -v python3 || true)"
+INSTALL=$(sed -n 's/^WIRELOG_INSTALL=//p' .env 2>/dev/null | tail -n 1 | tr -d "\"' ")
+INSTALL="${INSTALL:-docker}"
+
+if [ "$INSTALL" = "standalone" ]; then
+    WIRELOG_USER="$(stat -c %U persistent)"
+else
+    WIRELOG_USER="${SUDO_USER:-}"
+fi
 
 if [ -z "$WIRELOG_USER" ] || [ "$WIRELOG_USER" = "root" ]; then
     echo "ERROR: Run this script with sudo from your normal user account,"
@@ -56,7 +65,13 @@ if [ -z "$PYTHON" ]; then
     exit 1
 fi
 
-if ! sudo -u "$WIRELOG_USER" docker info >/dev/null 2>&1; then
+if [ "$INSTALL" = "standalone" ]; then
+    # To read the WireLog and MySQL services' logs
+    if ! id -nG "$WIRELOG_USER" | tr ' ' '\n' | grep -qx systemd-journal; then
+        usermod -aG systemd-journal "$WIRELOG_USER"
+        echo "Added '$WIRELOG_USER' to the systemd-journal group, to read the services' logs."
+    fi
+elif ! sudo -u "$WIRELOG_USER" docker info >/dev/null 2>&1; then
     echo "ERROR: User '$WIRELOG_USER' cannot run docker commands."
     echo "Add the user to the docker group, log out and back in, then retry:"
     echo "  sudo usermod -aG docker $WIRELOG_USER"
@@ -80,6 +95,6 @@ systemctl enable "$UNIT_NAME"
 systemctl restart "$UNIT_NAME"
 
 echo
-echo "Installed and started $UNIT_NAME (user: $WIRELOG_USER)."
+echo "Installed and started $UNIT_NAME ($INSTALL install, user: $WIRELOG_USER)."
 echo "Check it with:  systemctl status $UNIT_NAME"
 echo "View its logs:  journalctl -u $UNIT_NAME -f"

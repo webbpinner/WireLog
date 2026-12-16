@@ -1,13 +1,13 @@
 {% extends "wwdb/base.html" %}
 {% comment %}
-System › Service status (views.servicestatus): each container's state and recent log, from
-service_status_reporter.py on the Docker host. Unknown when its report is missing or stale.
+System › Service status (views.servicestatus): each service's state and recent log, from
+service_status_reporter.py on the host. Unknown when its report is missing or stale.
 {% endcomment %}
 {% block content %}
 <p class="small text-muted mb-3">
-    Reported by <code>service_status_reporter.py</code> on the Docker host:
+    Reported by <code>service_status_reporter.py</code> on the server:
     {% if report_age %}last {{ report_age }}{% else %}no report yet{% endif %}.
-    Logs are each container's latest lines, newest at the bottom.
+    Logs are each {{ kind }}'s latest lines, newest at the bottom.
 </p>
 {% if not fresh %}
 <div class="alert alert-warning" role="alert">

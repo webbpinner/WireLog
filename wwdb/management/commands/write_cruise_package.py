@@ -2,7 +2,7 @@
 cruise package directory for OpenVDM (cruise_package.py). Without a cruise, the cruises under
 way today: run it from cron to keep the package current, e.g. hourly:
 
-    0 * * * * cd /path/to/WireLog && docker compose exec -T web python manage.py write_cruise_package
+    0 * * * * cd /path/to/WireLog && ./manage.sh write_cruise_package
 """
 
 from django.core.management.base import BaseCommand, CommandError

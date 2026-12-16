@@ -42,9 +42,15 @@ def env_list(name, default=''):
 
 
 def env_path(name, default):
-    """A path: relative ones are from the project folder (/app in the containers)."""
+    """A path: relative ones are from the WireLog folder (/app in the containers)."""
     path = Path(env(name, default))
     return path if path.is_absolute() else BASE_DIR / path
+
+
+def env_optional_path(name):
+    """A path that may be blank (blank: off), as a string: relative ones are from the WireLog folder."""
+    value = env(name).strip()
+    return str(BASE_DIR / value) if value and not os.path.isabs(value) else value
 
 # URL redirect user upon successful user login
 LOGIN_URL = 'login'
@@ -174,7 +180,8 @@ WIRELOG_LIVE_TRACE_MINUTES = env_float('WIRELOG_LIVE_TRACE_MINUTES', 15)
 # Data plots: the longest span one plot covers [days], and how long its query may run [s]
 WIRELOG_CHART_MAX_DAYS = env_int('WIRELOG_CHART_MAX_DAYS', 14)
 WIRELOG_CHART_QUERY_SECONDS = env_int('WIRELOG_CHART_QUERY_SECONDS', 20)
-# OpenVDM and the files WireLog shares with it. Paths are as WireLog's containers see them.
+# OpenVDM and the files WireLog shares with it. Paths are as WireLog sees them; relative
+# ones are from the WireLog folder.
 # Blank: that part is off. Setup › Vessel shows them, read-only.
 # The ship's OpenVDM web address, e.g. http://openvdm.local: the cruise form fills in from it
 OPENVDM_URL = env('OPENVDM_URL').rstrip('/')
@@ -182,12 +189,12 @@ OPENVDM_URL = env('OPENVDM_URL').rstrip('/')
 OPENVDM_TIMEOUT = env_float('OPENVDM_TIMEOUT', 8)
 # Where each cruise's report files are written, in a folder named by the cruise ID, for an
 # OpenVDM collection system transfer to collect
-WIRELOG_CRUISE_PACKAGE_DIR = env('WIRELOG_CRUISE_PACKAGE_DIR')
+WIRELOG_CRUISE_PACKAGE_DIR = env_optional_path('WIRELOG_CRUISE_PACKAGE_DIR')
 # nav-qa-processing's <CRUISE>_1min.geoCSV, a file or a directory, {cruise} for the cruise ID:
 # gives casts their positions
-WIRELOG_NAV_ONE_MINUTE_PATH = env('WIRELOG_NAV_ONE_MINUTE_PATH')
+WIRELOG_NAV_ONE_MINUTE_PATH = env_optional_path('WIRELOG_NAV_ONE_MINUTE_PATH')
 # A theme TOML for the PDF reports (the one nav-qa-processing and winch-data-processing read)
-WIRELOG_REPORT_THEME_PATH = env('WIRELOG_REPORT_THEME_PATH')
+WIRELOG_REPORT_THEME_PATH = env_optional_path('WIRELOG_REPORT_THEME_PATH')
 
 
 # Password validation
@@ -250,17 +257,21 @@ LOGGING = {
         },
     },
     'handlers': {
+        # In persistent/, so it outlives a new container; 10 MB, then five older files
         'file': {
-            'level': env('DJANGO_LOG_LEVEL', 'DEBUG').upper(),
-            'class': 'logging.FileHandler',
+            'level': env('DJANGO_LOG_LEVEL', 'INFO').upper(),
+            'class': 'logging.handlers.RotatingFileHandler',
             'formatter': 'timestamp',
-            'filename': env_path('DJANGO_LOG_FILE', 'wwdb_proj/debug.log'),
+            'filename': env_path('DJANGO_LOG_FILE', 'persistent/wirelog.log'),
+            'maxBytes': 10 * 1024 * 1024,
+            'backupCount': 5,
+            'delay': True,  # opened when first written, so building the image needs no persistent/
         },
     },
     'loggers': {
         '': {
             'handlers': ['file'],
-            'level': env('DJANGO_LOG_LEVEL', 'DEBUG').upper(),
+            'level': env('DJANGO_LOG_LEVEL', 'INFO').upper(),
             'propagate': True,
         },
     },

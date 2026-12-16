@@ -25,8 +25,8 @@ What it makes is listed in persistent/seed_demo_records.json; --clean deletes ex
 and every cast and reading of the seeded winches (those the logger made from a simulated feed
 too). It won't seed twice: clean first.
 
-    docker compose exec web python manage.py seed_demo            # about a minute
-    docker compose exec web python manage.py seed_demo --clean
+    ./manage.sh seed_demo            # about a minute
+    ./manage.sh seed_demo --clean
 
 To see the shared port live, feed it with the simulator: one for all three LCI-90s, each sent
 as its own device ID (the ids are the seeded winches', from the winch pages; the hydro winch

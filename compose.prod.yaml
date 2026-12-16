@@ -1,28 +1,61 @@
+# WireLog as it's deployed (README: Install with Docker). The code is built into the image;
+# what WireLog keeps is in persistent/ (records, uploads, its log) and the MySQL volume
+# (winch readings). .env names this file in COMPOSE_FILE, so plain `docker compose` commands
+# use it. compose.yaml is for development: it runs the code in this folder instead.
 name: wirelog
 
 services:
   web:
     image: wire-logger-web:prod
     build: .
-    command: gunicorn --bind 0.0.0.0:8000 --worker-class gthread --threads 8 wwdb_proj.wsgi:application
+    # Migrations run every time it starts; static files are collected when the image is built
+    command: sh -c "python manage.py migrate --noinput && exec gunicorn --bind 0.0.0.0:8000 --worker-class gthread --threads 8 wwdb_proj.wsgi:application"
     ports:
-      # WIRELOG_WEB_ADDRESS and WIRELOG_WEB_PORT in .env (default: this machine only, port 8001)
-      - "${WIRELOG_WEB_ADDRESS:-127.0.0.1}:${WIRELOG_WEB_PORT:-8001}:8000"
+      # WIRELOG_WEB_ADDRESS and WIRELOG_WEB_PORT in .env (default: every address, port 8001)
+      - "${WIRELOG_WEB_ADDRESS:-0.0.0.0}:${WIRELOG_WEB_PORT:-8001}:8000"
     volumes:
       - ./persistent:/app/persistent
       # OpenVDM's cruise data, read-only (OPENVDM_CRUISEDATA_DIR in .env)
       - ${OPENVDM_CRUISEDATA_DIR:-./persistent/cruisedata}:/mnt/cruisedata:ro
     env_file:
       - .env
+    environment:
+      # The web container reaches MySQL over the Compose network. The values
+      # in .env (127.0.0.1:3307) are for the logger, which uses host networking.
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+    depends_on:
+      - mysql
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # Used only when the MySQL volume is first created
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-winch_data}
+      MYSQL_USER: ${MYSQL_USER:-winch_logger}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3307}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
     restart: unless-stopped
 
   logger:
     image: wire-logger-web:prod
     build: .
     command: python -u /app/listen_write.py
+    # Host networking, to receive the winches' UDP broadcasts (Linux only)
     network_mode: host
     volumes:
       - ./persistent:/app/persistent
     env_file:
       - .env
+    depends_on:
+      - mysql
     restart: unless-stopped
+
+volumes:
+  mysql_data:

@@ -4859,15 +4859,16 @@ class EnvDistTests(SimpleTestCase):
 
     def read_by_code(self):
         names = set()
-        python = r"""(?:env(?:_bool|_int|_float|_list|_path)?|os\.getenv|environ\.get)\(\s*['"]([A-Z][A-Z0-9_]+)['"]"""
+        python = r"""(?:env(?:_bool|_int|_float|_list|_path|_optional_path)?|os\.getenv|environ\.get)\(\s*['"]([A-Z][A-Z0-9_]+)['"]"""
         for path in [self.ROOT / 'wwdb_proj' / 'settings.py', self.ROOT / 'listen_write.py',
-                     self.ROOT / 'service_status_reporter.py', *(self.ROOT / 'wwdb').rglob('*.py')]:
+                     self.ROOT / 'service_status_reporter.py', self.ROOT / 'systemd' / 'gunicorn.conf.py',
+                     *(self.ROOT / 'wwdb').rglob('*.py')]:
             if path.name != 'tests.py':
                 names |= set(re.findall(python, path.read_text()))
         for name in ('compose.yaml', 'compose.prod.yaml'):
             names |= set(re.findall(r'\$\{([A-Z][A-Z0-9_]+)', (self.ROOT / name).read_text()))
-        # Read by Django's process setup and gunicorn themselves, not by WireLog
-        return names - {'DJANGO_SETTINGS_MODULE'} | {'GUNICORN_CMD_ARGS'}
+        # Read by Django's process setup, gunicorn and docker compose themselves, not by WireLog
+        return names - {'DJANGO_SETTINGS_MODULE'} | {'GUNICORN_CMD_ARGS', 'COMPOSE_FILE'}
 
     def test_every_variable_is_listed_and_every_listed_one_is_read(self):
         listed, read = set(self.dist()), self.read_by_code()
@@ -4897,6 +4898,11 @@ class EnvDistTests(SimpleTestCase):
                                'WIRELOG_CHART_MAX_DAYS': '', 'WIRELOG_SQLITE_PATH': '/data/w.db',
                                'DJANGO_LOG_FILE': 'persistent/wirelog.log', 'OPENVDM_TIMEOUT': '2.5'})
         self.assertEqual(settings.ALLOWED_HOSTS, ['wl.ship', '10.0.0.5'])
+        relative = fresh_from({'DJANGO_SECRET_KEY': 'x', 'WIRELOG_CRUISE_PACKAGE_DIR': 'persistent/cruise_package',
+                               'WIRELOG_NAV_ONE_MINUTE_PATH': '/mnt/cruisedata/{cruise}/OpenVDM/NAV_QA'})
+        self.assertEqual(relative.WIRELOG_CRUISE_PACKAGE_DIR, str(self.ROOT / 'persistent' / 'cruise_package'))
+        self.assertEqual(relative.WIRELOG_NAV_ONE_MINUTE_PATH, '/mnt/cruisedata/{cruise}/OpenVDM/NAV_QA')
+        self.assertEqual(relative.WIRELOG_REPORT_THEME_PATH, '')  # blank: off
         self.assertTrue(settings.CSRF_COOKIE_SECURE and settings.SESSION_COOKIE_SECURE)
         self.assertEqual(settings.SECURE_PROXY_SSL_HEADER, ('HTTP_X_FORWARDED_PROTO', 'https'))
         self.assertEqual(settings.WIRELOG_CHART_MAX_DAYS, 14)
@@ -5463,3 +5469,118 @@ class ConformityTests(SimpleTestCase):
         # The stale copies that broke the pickers in Firefox, and Django's admin files, stay out
         self.assertFalse((self.root / 'static' / 'bootstrap_datepicker_plus').exists())
         self.assertFalse((self.root / 'static' / 'admin').exists())
+
+
+class DeploymentTests(SimpleTestCase):
+    """The two installs (README): Docker with compose.prod.yaml, and stand-alone with the
+    systemd services in systemd/. The status reporter checks whichever is in use."""
+
+    root = Path(__file__).resolve().parent.parent
+
+    def reporter(self, install):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('reporter', self.root / 'service_status_reporter.py')
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, {'WIRELOG_INSTALL': install}):
+            spec.loader.exec_module(module)
+        return module
+
+    def test_standalone_reporter_checks_the_systemd_services(self):
+        module = self.reporter('standalone')
+        calls = []
+
+        def run(command, timeout=10):
+            calls.append(command)
+            if command[:2] == ['systemctl', 'show']:  # Rocky: mysqld, not mysql
+                return 0, 'not-found' if command[-1] == 'mysql.service' else 'loaded'
+            if command[:2] == ['systemctl', 'is-active']:
+                return (3, 'failed') if command[-1] == 'wirelog-logger.service' else (0, 'active')
+            return 0, 'a log line'
+
+        with patch.object(module, 'run', run):
+            status = module.collect_status()
+        self.assertEqual(status['install'], 'standalone')
+        self.assertEqual(status['services'], {'mysql': True, 'web': True, 'logger': False})
+        self.assertIn('Service mysqld.service: active', status['logs']['mysql'])
+        self.assertIn('Service wirelog-logger.service: failed', status['logs']['logger'])
+        self.assertIn(['journalctl', '--unit', 'wirelog-web.service', '--lines', '50', '--no-pager',
+                       '--output', 'short-iso'], calls)
+        self.assertFalse(any(command[0] == 'docker' for command in calls))
+        with patch.object(module, 'run', lambda command, timeout=10: (0, 'not-found')):
+            self.assertIn('No wirelog-web.service is installed.', module.collect_status()['logs']['web'])
+
+    def test_docker_reporter_checks_the_containers(self):
+        module = self.reporter('')
+        replies = {'ps': (0, 'wirelog-web-1'), 'inspect': (0, 'running'), 'logs': (0, 'started')}
+        with patch.object(module, 'run_docker', lambda args, timeout=10: replies[args[0]]):
+            status = module.collect_status()
+        self.assertEqual(status['install'], 'docker')
+        self.assertTrue(all(status['services'].values()))
+        self.assertIn('Container wirelog-web-1: running', status['logs']['web'])
+
+    def test_prod_compose_runs_the_built_code(self):
+        prod = (self.root / 'compose.prod.yaml').read_text()
+        self.assertIn('  mysql:\n', prod)
+        self.assertIn('./persistent:/app/persistent', prod)
+        self.assertNotIn('./:/app', prod)  # the code is in the image, not this folder
+        self.assertIn('migrate --noinput', prod)
+        self.assertIn('COMPOSE_FILE=compose.prod.yaml', (self.root / '.env.dist').read_text())
+
+    def test_gunicorn_binds_as_docker_publishes(self):
+        import runpy
+        conf = str(self.root / 'systemd' / 'gunicorn.conf.py')
+        with patch('dotenv.load_dotenv'):
+            with patch.dict(os.environ, {'WIRELOG_WEB_ADDRESS': '', 'WIRELOG_WEB_PORT': ''}):
+                self.assertEqual(runpy.run_path(conf)['bind'], '0.0.0.0:8001')
+            with patch.dict(os.environ, {'WIRELOG_WEB_ADDRESS': '127.0.0.1', 'WIRELOG_WEB_PORT': '8002'}):
+                self.assertEqual(runpy.run_path(conf)['bind'], '127.0.0.1:8002')
+
+    def test_services_write_only_to_persistent(self):
+        for name in ('wirelog-web.service', 'wirelog-logger.service'):
+            with self.subTest(name):
+                unit = (self.root / 'systemd' / name).read_text()
+                self.assertIn('User=wirelog', unit)
+                self.assertIn('ProtectSystem=strict', unit)
+                self.assertIn('ReadWritePaths=/opt/wirelog/persistent', unit)
+                self.assertIn('After=network-online.target mysql.service mysqld.service', unit)
+
+    def test_setup_standalone(self):
+        import shutil
+        import subprocess
+        import tempfile
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        for name in ('setup.sh', '.env.dist'):
+            shutil.copy(self.root / name, folder / name)
+        result = subprocess.run(['bash', str(folder / 'setup.sh'), '--standalone', '192.168.1.20'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        env = dict(line.split('=', 1) for line in (folder / '.env').read_text().splitlines()
+                   if '=' in line and not line.startswith('#'))
+        self.assertEqual(env['WIRELOG_INSTALL'], "'standalone'")
+        self.assertEqual(env['MYSQL_PORT'], "'3306'")
+        self.assertEqual(env['MYSQL_ROOT_PASSWORD'], '')  # MySQL's root isn't WireLog's
+        self.assertGreater(len(env['MYSQL_PASSWORD']), 30)
+        self.assertIn('http://192.168.1.20:8001', env['DJANGO_CSRF_TRUSTED_ORIGINS'])
+        self.assertEqual(oct((folder / '.env').stat().st_mode & 0o777), '0o600')
+        bad = subprocess.run(['bash', str(folder / 'setup.sh'), '--standalone', 'not-an-ip'],
+                             capture_output=True, text=True)  # .env exists: unchanged
+        self.assertIn('Leaving it unchanged', bad.stdout)
+
+
+class ServiceStatusWordingTests(TestCase):
+    """Service status names what it reports on: containers, or a stand-alone install's services."""
+
+    def test_wording(self):
+        import json
+        import tempfile
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        folder = Path(tempfile.mkdtemp())
+        (folder / 'persistent').mkdir()
+        with override_settings(BASE_DIR=folder):
+            for install, kind in (('standalone', 'service'), ('docker', 'container')):
+                (folder / 'persistent' / 'host_service_status.json').write_text(json.dumps(
+                    {'updated_at': datetime.now().isoformat(), 'install': install, 'services': {}, 'logs': {}}))
+                page = self.client.get(reverse('servicestatus')).content.decode().replace('&#x27;', "'")
+                self.assertIn(f"Logs are each {kind}'s latest lines", page)
+                self.assertNotIn('Docker host', page)

@@ -149,7 +149,7 @@ def configured_path(cruise):
         raise NavFileError(f'No {safe_name(cruise.number)}{SUFFIX} in {path}'
                            + (f' (it has {", ".join(p.name for p in others)})' if others else '') + '.')
     raise NavFileError(f'{path} isn\'t there: check the vessel setting, and that the directory is '
-                       "mounted in WireLog's container.")
+                       "mounted where WireLog runs.")
 
 
 def find_file(cruise):

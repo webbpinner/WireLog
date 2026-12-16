@@ -1,0 +1,12 @@
+# For trying WireLog on Docker Desktop (macOS or Windows), with compose.prod.yaml
+# (README: Evaluating on macOS or Windows). Docker Desktop's host networking doesn't receive
+# the LAN's UDP broadcasts, so the logger joins the Compose network, reaches MySQL by name,
+# and gets UDP published on this machine only.
+services:
+  logger:
+    network_mode: !reset null
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+    ports:
+      - "127.0.0.1:5000-5010:5000-5010/udp"

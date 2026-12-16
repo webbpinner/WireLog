@@ -1,0 +1,28 @@
+# WireLog's UDP logger, for a stand-alone install (README: Stand-alone install).
+# Copy to /etc/systemd/system/. It expects WireLog in /opt/wirelog, run by the wirelog user,
+# with its Python environment in /opt/wirelog/.venv: to install elsewhere, change them here.
+
+[Unit]
+Description=WireLog UDP logger
+Documentation=https://github.com/bkclarke/WireLog
+After=network-online.target mysql.service mysqld.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wirelog
+Group=wirelog
+WorkingDirectory=/opt/wirelog
+ExecStart=/opt/wirelog/.venv/bin/python -u listen_write.py
+Restart=always
+RestartSec=5
+
+# It writes readings to MySQL, and to persistent/ its status and automatic casts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/opt/wirelog/persistent
+
+[Install]
+WantedBy=multi-user.target

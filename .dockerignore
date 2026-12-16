@@ -27,3 +27,7 @@ listen_write_backup.py
 
 # Django collected static files (generated during image build)
 /root/
+
+# Stand-alone install: Python environment
+.venv/
+.cache/

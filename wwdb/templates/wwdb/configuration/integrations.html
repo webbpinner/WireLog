@@ -5,8 +5,8 @@ saying whether it's in place, and its settings. They're set in .env, so read-onl
 {% endcomment %}
 {% block content %}
 <p class="small text-muted">
-    Set in the installation's <code>.env</code> file (see <code>.env.dist</code>) and applied with
-    <code>docker compose up -d</code>. Blank: off.
+    Set in the installation's <code>.env</code> file (see <code>.env.dist</code>) and applied by
+    restarting WireLog. Blank: off.
 </p>
 <div class="row">
     {% for integration in integrations %}

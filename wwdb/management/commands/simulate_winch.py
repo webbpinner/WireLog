@@ -31,7 +31,7 @@ Run it in a container of its own, so restarting web doesn't stop it:
         python -u manage.py simulate_winch --demo-setup --auto-casts
     docker logs -f wirelog-simulator                          # what it's doing
     docker stop wirelog-simulator                             # stop
-    docker compose exec web python manage.py simulate_winch --clean
+    ./manage.sh simulate_winch --clean
 
 Each winch is sent to its first enabled UDP stream's port as its format and device ID, so
 winches sharing a port (seed_demo's three LCI-90s on 5001) need nothing more; --port, --format
