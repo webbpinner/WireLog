@@ -131,11 +131,11 @@ class LoginRequiredTests(TestCase):
                 )
 
     def test_login_page_is_a_card_over_the_home_photo(self):
-        response = self.client.get(reverse('login') + '?next=/wwdb/live/')
+        response = self.client.get(reverse('login') + '?next=/live/')
         self.assertContains(response, 'home-backdrop')
         self.assertContains(response, 'navbar fixed-top')
         self.assertContains(response, 'login-panel')
-        self.assertContains(response, 'name="next" value="/wwdb/live/"')
+        self.assertContains(response, 'name="next" value="/live/"')
         self.assertContains(response, 'class="form-control"', count=2)
 
     def test_a_wrong_password_says_so(self):
@@ -448,10 +448,10 @@ class WinchPageTests(TestCase):
 
     def test_old_urls_redirect(self):
         self.client.force_login(self.admin)
-        self.assertRedirects(self.client.get('/wwdb/configuration/logging/'),
+        self.assertRedirects(self.client.get('/configuration/logging/'),
                              reverse('winchlist'), fetch_redirect_response=False)
-        for old in (f'/wwdb/inventories/winch/{self.winch.pk}/winchdetail',
-                    f'/wwdb/inventories/winch/{self.winch.pk}/edit/'):
+        for old in (f'/inventories/winch/{self.winch.pk}/winchdetail',
+                    f'/inventories/winch/{self.winch.pk}/edit/'):
             with self.subTest(url=old):
                 # Possibly via the 301 that adds the trailing slash.
                 final = self.client.get(old, follow=True).redirect_chain[-1]
@@ -601,8 +601,8 @@ class NavigationTests(TestCase):
 
     def test_retired_pages_redirect(self):
         self.client.force_login(self.user)
-        for old, new in (('/wwdb/reports/cruiselist/', reverse('cruiseconfigurehome')),
-                         ('/wwdb/configuration/factorsofsafety/', reverse('wirelist'))):
+        for old, new in (('/reports/cruiselist/', reverse('cruiseconfigurehome')),
+                         ('/configuration/factorsofsafety/', reverse('wirelist'))):
             with self.subTest(url=old):
                 self.assertRedirects(self.client.get(old), new, fetch_redirect_response=False)
 
@@ -1490,9 +1490,9 @@ class RouteStyleTests(TestCase):
 
     def test_the_slashless_form_redirects(self):
         self.client.force_login(User.objects.create_user('operator', password='x'))
-        response = self.client.get('/wwdb/maintenance/lubricationlist')
-        self.assertRedirects(response, '/wwdb/maintenance/lubricationlist/', status_code=301)
-        self.assertEqual(self.client.get('/wwdb/maintenance/lubricationlist/').status_code, 200)
+        response = self.client.get('/maintenance/lubricationlist')
+        self.assertRedirects(response, '/maintenance/lubricationlist/', status_code=301)
+        self.assertEqual(self.client.get('/maintenance/lubricationlist/').status_code, 200)
 
 
 class CalibrationPageTests(TestCase):
@@ -2994,7 +2994,7 @@ class PlotsPageTests(TestCase):
         # The link is on the cast's page (#17).
         with patch('wwdb.views.get_chart_data', return_value=[]):
             html = self.client.get(reverse('castdetail', args=[cast.pk])).content.decode()
-        link = re.search(r'href="(/wwdb/reports/charts/\?[^"]+)"', html).group(1).replace('&amp;', '&')
+        link = re.search(r'href="(/reports/charts/\?[^"]+)"', html).group(1).replace('&amp;', '&')
         with patch('wwdb.views.get_chart_data', return_value=[]) as fetch:
             response = self.client.get(link)
         self.assertEqual(fetch.call_args.args, (cast.startdate, cast.enddate, self.winch.pk))
@@ -3592,7 +3592,7 @@ class CastPagesTests(TestCase):
         self.assertContains(response, reverse('castdelete', args=[self.cast.pk]))
 
     def test_old_end_page_redirects(self):
-        self.assertRedirects(self.client.get(f'/wwdb/casts/{self.cast.pk}/castenddetail/'),
+        self.assertRedirects(self.client.get(f'/casts/{self.cast.pk}/castenddetail/'),
                              reverse('castdetail', args=[self.cast.pk]), fetch_redirect_response=False)
 
     def test_recalculate_now_opens_edit(self):
@@ -4023,7 +4023,7 @@ class OpenVDMImportTests(TestCase):
         self.assertContains(add, '<select id="openvdm-cruise"', html=False)
         self.assertNotContains(add, 'name="openvdm', html=False)  # never saved with the form
         self.assertNotContains(self.client.get(reverse('cruiseconfigurehome')), 'Import from OpenVDM')
-        self.assertRedirects(self.client.get('/wwdb/configuration/cruises/openvdm/'),
+        self.assertRedirects(self.client.get('/configuration/cruises/openvdm/'),
                              reverse('cruiseconfigurehome'), fetch_redirect_response=False)
         # Its cruises: the current one first, each marked if WireLog has it
         cruises = self.client.get(reverse('cruise_openvdm_cruises')).json()['cruises']
@@ -5425,7 +5425,7 @@ class SystemStatusTests(TestCase):
                       self.client.get(reverse('servicestatus')).content.decode().replace('&#x27;', "'"))
 
     def test_old_address_redirects(self):
-        self.assertRedirects(self.client.get('/wwdb/reports/servicestatus/'), reverse('servicestatus'),
+        self.assertRedirects(self.client.get('/reports/servicestatus/'), reverse('servicestatus'),
                              fetch_redirect_response=False)
 
 
@@ -5637,9 +5637,9 @@ class URLPrefixTests(TestCase):
         seen = []
         app = under_prefix(lambda environ, start_response: seen.append(
             (environ['SCRIPT_NAME'], environ['PATH_INFO'])), '/wirelog')
-        for path in ('/wirelog/wwdb/home/', '/wwdb/home/', '/wirelog', '/wirelogger/'):
+        for path in ('/wirelog/home/', '/home/', '/wirelog', '/wirelogger/'):
             app({'PATH_INFO': path}, None)
-        self.assertEqual(seen, [('/wirelog', '/wwdb/home/'), ('/wirelog', '/wwdb/home/'),
+        self.assertEqual(seen, [('/wirelog', '/home/'), ('/wirelog', '/home/'),
                                 ('/wirelog', '/'), ('/wirelog', '/wirelogger/')])
 
     @override_settings(FORCE_SCRIPT_NAME='/wirelog', STATIC_URL='/wirelog/static/')
@@ -5648,16 +5648,36 @@ class URLPrefixTests(TestCase):
         # Django's WSGI handler sets it from FORCE_SCRIPT_NAME on each request; the test client doesn't
         set_script_prefix('/wirelog/')
         self.addCleanup(set_script_prefix, '/')
-        response = self.client.get('/wwdb/configuration/cruiseadd/')  # as wsgi.py hands it on
-        self.assertEqual(response['Location'], '/wirelog/accounts/login/?next=/wirelog/wwdb/configuration/cruiseadd/')
+        response = self.client.get('/configuration/cruiseadd/')  # as wsgi.py hands it on
+        self.assertEqual(response['Location'], '/wirelog/accounts/login/?next=/wirelog/configuration/cruiseadd/')
         self.client.force_login(User.objects.create_superuser('admin', password='x'))
-        page = self.client.get('/wwdb/home/').content.decode()
-        self.assertIn('href="/wirelog/wwdb/', page)
+        page = self.client.get('/home/').content.decode()
+        self.assertIn('href="/wirelog/casts/', page)
         self.assertIn('/wirelog/static/', page)
         links = re.findall(r'(?:href|src|action|data-[a-z-]+)="(/[^"]*)"', page)
         self.assertTrue(links)
         self.assertEqual([link for link in links if not link.startswith('/wirelog/')], [])
-        self.assertEqual(self.client.get('/')['Location'], '/wirelog/wwdb/home/')
+        self.assertEqual(self.client.get('/')['Location'], '/wirelog/home/')
+
+
+class MovedFromWwdbTests(TestCase):
+    """WireLog's pages were under /wwdb/: old links (bookmarks, kiosks) move to the same page
+    at the root, query and all."""
+
+    def test_old_links_move_to_the_root(self):
+        response = self.client.get('/wwdb/home/?display=1')
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response['Location'], '/home/?display=1')
+        self.assertEqual(self.client.get('/wwdb/live/')['Location'], '/live/')
+        self.assertEqual(self.client.get('/wwdb/')['Location'], '/')
+        self.assertEqual(reverse('home'), '/home/')
+
+    def test_log_out_is_still_a_link(self):
+        self.client.force_login(User.objects.create_user('someone', password='x'))
+        self.assertEqual(reverse('logout'), '/accounts/logout/')
+        response = self.client.get(reverse('logout'))
+        self.assertRedirects(response, reverse('home'), fetch_redirect_response=False)
+        self.assertNotIn('_auth_user_id', self.client.session)
 
 
 class DeploymentTests(SimpleTestCase):

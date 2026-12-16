@@ -589,8 +589,8 @@ and passes requests to WireLog, which then listens on this machine only.
    ```
 
 WireLog is then at `https://wirelog.ship.example/`. A kiosk on
-`http://<server>:8001/wwdb/home/?display=1` moves to
-`https://wirelog.ship.example/wwdb/home/?display=1`.
+`http://<server>:8001/home/?display=1` moves to
+`https://wirelog.ship.example/home/?display=1`.
 
 **Under a sub-path.** To share a server name with other sites, for example
 `https://ship.example/wirelog/`:
@@ -601,7 +601,7 @@ WireLog is then at `https://wirelog.ship.example/`. A kiosk on
 
 Every link, redirect and file WireLog serves then starts with `/wirelog/`,
 and its login cookie is kept to that path. The kiosk is at
-`https://ship.example/wirelog/wwdb/home/?display=1`. WireLog answers with or
+`https://ship.example/wirelog/home/?display=1`. WireLog answers with or
 without the prefix, so `http://<server>:8001/` still works directly.
 
 ## Day-to-day operation
