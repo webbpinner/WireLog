@@ -383,7 +383,8 @@ OpenRVDAS `GrafanaLiveWriter`.
 4. Restart the logger: `docker compose up -d logger`, or stand-alone
    `sudo systemctl restart wirelog-logger`. Its log (`docker compose logs
    logger` or `journalctl -u wirelog-logger`) says
-   `Sending readings to Grafana Live at …`.
+   `Sending readings to Grafana Live at …`. **Setup › Integrations** shows
+   whether it's sending, how many readings have gone, and the last error.
 
 Each winch appears in Grafana as the Live channel
 `stream/<GRAFANA_LIVE_STREAM>/<winch name>`, with `payout`, `speed` and

@@ -17,6 +17,7 @@ from django.db.models import Count, F, Q
 from django.db.models import Avg, Count, Min, Sum, Max
 import logging
 import os
+import pathlib
 from .filters import *
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import landscape, letter, A4
@@ -1740,11 +1741,70 @@ def openvdm_integration():
     }
 
 
+def grafana_integration():
+    """Setup › Integrations' Grafana Live card: its settings from .env, and how the logger is
+    getting on sending to it, from the logger's status file (WireLog doesn't ask Grafana)."""
+    from .grafana_live import channel_part
+    url = os.environ.get('GRAFANA_LIVE_URL', '').strip()
+    stream = os.environ.get('GRAFANA_LIVE_STREAM', '').strip() or 'wirelog'
+    token_file = os.environ.get('GRAFANA_TOKEN_FILE', '').strip()
+    token_set = bool(os.environ.get('GRAFANA_API_TOKEN', '').strip())
+    file_problem = ''
+    if token_file:
+        path = pathlib.Path(os.path.expanduser(token_file))
+        path = path if path.is_absolute() else settings.BASE_DIR / path
+        if not path.is_file():
+            file_problem = 'Not found.'
+        elif not path.stat().st_size:
+            file_problem = 'Empty.'
+    has_token = token_set or (token_file and not file_problem)
+    winch = Winch.objects.filter(udp_streams__enabled=True).order_by('name').first()
+    example = f'stream/{channel_part(stream)}/{channel_part(winch.name) if winch else "<winch name>"}'
+
+    logger_status, _ = read_logger_status()
+    sending = logger_status.get('grafana_live') if logger_is_fresh(logger_status) else None
+    problem = activity = None
+    if not url:
+        status, status_text = 'off', 'Not set up'
+    elif not logger_is_fresh(logger_status):
+        status, status_text = 'unknown', 'Unknown'
+        problem = "The logger isn't running, so nothing is being sent: see System › Logging status."
+    elif sending is None:
+        status, status_text = 'problem', 'Problem'
+        problem = ('The logger has no token: set GRAFANA_TOKEN_FILE or GRAFANA_API_TOKEN.' if not has_token
+                   else "The logger isn't sending: restart it to apply .env.")
+    else:
+        activity = [
+            ('Sent', f"{sending.get('sent', 0):,} reading{'' if sending.get('sent', 0) == 1 else 's'}"
+                     + (f", the last at {sending['last_sent'].replace('T', ' ')}" if sending.get('last_sent') else '')),
+            ('Dropped', f"{sending.get('dropped', 0):,}"),
+        ]
+        if sending.get('last_error'):
+            status, status_text = 'problem', 'Problem'
+            problem = f"Grafana refused or couldn't be reached: {sending['last_error']}"
+        else:
+            status, status_text = 'ok', 'In place'
+    return {
+        'name': 'Grafana Live',
+        'purpose': "The logger sends every reading it receives to Grafana Live, for real-time "
+                   'Grafana dashboards. Counts are since the logger last started.',
+        'status': status, 'status_text': status_text, 'problem': problem, 'activity': activity,
+        # (label, .env variable, value, problem, note)
+        'settings': [
+            ('Address', 'GRAFANA_LIVE_URL', url, '', ''),
+            ('Stream', 'GRAFANA_LIVE_STREAM', stream, '', f'Each winch is a channel, e.g. {example}'),
+            ('Token file', 'GRAFANA_TOKEN_FILE', token_file, file_problem, ''),
+            ('Token', 'GRAFANA_API_TOKEN', 'Set' if token_set else '', '',
+             'Not shown. The token file is used when both are set.' if token_set else ''),
+        ],
+    }
+
+
 def integrations(request):
     """Setup › Integrations: a card for each tool WireLog works with, saying whether it's in
     place and showing its settings. They're set in .env, so read-only here."""
     return render(request, 'wwdb/configuration/integrations.html',
-                  {'integrations': [openvdm_integration()]})
+                  {'integrations': [openvdm_integration(), grafana_integration()]})
 
 
 def sitesettings(request):

@@ -4928,7 +4928,7 @@ class InstallationSettingsTests(TestCase):
         with self.settings(OPENVDM_URL='', WIRELOG_CRUISE_PACKAGE_DIR=''):
             page = self.client.get(reverse('integrations')).content.decode()
         self.assertIn('Not set up', page)
-        self.assertEqual(page.count('Not set<'), 2)
+        self.assertEqual(page[:page.index('>Grafana Live</h2>')].count('Not set<'), 2)  # OpenVDM's card
         # Set, but OpenVDM doesn't answer and the package folder isn't there
         with self.settings(OPENVDM_URL='http://openvdm.local', WIRELOG_CRUISE_PACKAGE_DIR='/nowhere/package'), \
                 patch('wwdb.views.openvdm.current_cruise', side_effect=openvdm.OpenVDMError('no answer.')):
@@ -5584,3 +5584,72 @@ class ServiceStatusWordingTests(TestCase):
                 page = self.client.get(reverse('servicestatus')).content.decode().replace('&#x27;', "'")
                 self.assertIn(f"Logs are each {kind}'s latest lines", page)
                 self.assertNotIn('Docker host', page)
+
+
+class GrafanaIntegrationTests(TestCase):
+    """Setup › Integrations' Grafana Live card: its settings from .env, and how the logger is
+    getting on, from its status file. The token is never shown."""
+
+    TOKEN = 'glsa_secret_token_value'
+
+    def setUp(self):
+        import json
+        import tempfile
+        self.json = json
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / 'persistent').mkdir()
+        winch = Winch.objects.create(name='CTD Winch')
+        UDPStream.objects.create(winch=winch, port=50001, enabled=True)
+        settings = override_settings(BASE_DIR=self.dir)
+        settings.enable()
+        self.addCleanup(settings.disable)
+
+    def logger(self, grafana, age_seconds=1):
+        when = (datetime.now() - timedelta(seconds=age_seconds)).isoformat()
+        (self.dir / 'persistent' / 'logging_status.json').write_text(
+            self.json.dumps({'updated_at': when, 'streams': [], 'grafana_live': grafana}))
+
+    def card(self, **environ):
+        environ = {'GRAFANA_LIVE_URL': '', 'GRAFANA_LIVE_STREAM': '', 'GRAFANA_TOKEN_FILE': '',
+                   'GRAFANA_API_TOKEN': '', **environ}
+        with patch.dict(os.environ, environ):
+            page = self.client.get(reverse('integrations')).content.decode().replace('&#x27;', "'")
+        self.assertNotIn(self.TOKEN, page)
+        return page[page.index('>Grafana Live</h2>'):]
+
+    def test_not_set_up(self):
+        self.logger(None)
+        self.assertIn('>Not set up</span>', self.card())
+
+    def test_in_place_with_activity(self):
+        self.logger({'sent': 12345, 'dropped': 2, 'errors': 0, 'last_sent': '2026-12-16T04:01:46', 'last_error': None})
+        card = self.card(GRAFANA_LIVE_URL='http://grafana:3000', GRAFANA_API_TOKEN=self.TOKEN)
+        self.assertIn('badge-success">In place</span>', card)
+        self.assertIn('12,345 readings, the last at 2026-12-16 04:01:46', card)
+        self.assertIn('e.g. stream/wirelog/CTD_Winch', card)
+        self.assertIn('<code>Set</code>', card)
+
+    def test_an_error_is_a_problem(self):
+        self.logger({'sent': 0, 'dropped': 50, 'errors': 3, 'last_sent': None, 'last_error': 'HTTP 403: Forbidden'})
+        card = self.card(GRAFANA_LIVE_URL='http://grafana:3000', GRAFANA_API_TOKEN=self.TOKEN)
+        self.assertIn('badge-danger">Problem</span>', card)
+        self.assertIn("couldn't be reached: HTTP 403: Forbidden", card)
+
+    def test_no_token_or_not_applied(self):
+        self.logger(None)  # the logger isn't sending
+        card = self.card(GRAFANA_LIVE_URL='http://grafana:3000', GRAFANA_TOKEN_FILE='persistent/grafana_token')
+        self.assertIn('badge-danger">Problem</span>', card)
+        self.assertIn('The logger has no token', card)
+        self.assertIn('Not found.', card)  # the token file
+        (self.dir / 'persistent' / 'grafana_token').write_text(self.TOKEN)
+        card = self.card(GRAFANA_LIVE_URL='http://grafana:3000', GRAFANA_TOKEN_FILE='persistent/grafana_token')
+        self.assertIn('restart it to apply .env', card)
+        self.assertNotIn('Not found.', card)
+
+    def test_unknown_when_the_logger_stopped(self):
+        self.logger({'sent': 5, 'dropped': 0, 'errors': 0, 'last_sent': None, 'last_error': None}, age_seconds=120)
+        card = self.card(GRAFANA_LIVE_URL='http://grafana:3000', GRAFANA_API_TOKEN=self.TOKEN)
+        self.assertIn('>Unknown</span>', card)
+        self.assertIn("The logger isn't running", card)
+        self.assertNotIn('Activity', card)  # no stale counts

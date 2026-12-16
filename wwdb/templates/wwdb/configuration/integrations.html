@@ -18,6 +18,7 @@ saying whether it's in place, and its settings. They're set in .env, so read-onl
             </div>
             <div class="card-body">
                 <p class="small text-muted">{{ integration.purpose }}</p>
+                {% if integration.problem %}<div class="alert alert-{% if integration.status == 'problem' %}danger{% else %}secondary{% endif %} small py-2">{{ integration.problem }}</div>{% endif %}
                 <dl class="row mb-0">
                     {% for label, variable, value, problem, note in integration.settings %}
                     <dt class="col-sm-5 font-weight-normal text-muted">{{ label }}<br><code class="small">{{ variable }}</code></dt>
@@ -28,6 +29,15 @@ saying whether it's in place, and its settings. They're set in .env, so read-onl
                     </dd>
                     {% endfor %}
                 </dl>
+                {% if integration.activity %}
+                <h3 class="h6 mt-3">Activity</h3>
+                <dl class="row mb-0">
+                    {% for label, value in integration.activity %}
+                    <dt class="col-sm-5 font-weight-normal text-muted">{{ label }}</dt>
+                    <dd class="col-sm-7{% if forloop.last %} mb-0{% endif %}">{{ value }}</dd>
+                    {% endfor %}
+                </dl>
+                {% endif %}
             </div>
         </div>
     </div>
