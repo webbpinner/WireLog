@@ -592,6 +592,18 @@ WireLog is then at `https://wirelog.ship.example/`. A kiosk on
 `http://<server>:8001/wwdb/home/?display=1` moves to
 `https://wirelog.ship.example/wwdb/home/?display=1`.
 
+**Under a sub-path.** To share a server name with other sites, for example
+`https://ship.example/wirelog/`:
+1. Set `WIRELOG_URL_PREFIX=/wirelog` in `.env` and apply it.
+2. In `wirelog.conf`, change `location /` to `location /wirelog/`. The file's
+   comments show the change, and one to send `https://ship.example/` on to
+   WireLog if nothing else lives there.
+
+Every link, redirect and file WireLog serves then starts with `/wirelog/`,
+and its login cookie is kept to that path. The kiosk is at
+`https://ship.example/wirelog/wwdb/home/?display=1`. WireLog answers with or
+without the prefix, so `http://<server>:8001/` still works directly.
+
 ## Day-to-day operation
 
 From the WireLog folder:

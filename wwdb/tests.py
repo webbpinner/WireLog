@@ -5614,6 +5614,52 @@ exit 0
         self.assertIn('docker compose exec -T web python manage.py seed_demo --clean', calls)
 
 
+class URLPrefixTests(TestCase):
+    """WIRELOG_URL_PREFIX: WireLog served under a sub-path, e.g. https://ship.example/wirelog/."""
+
+    def test_the_setting_is_tidied_to_one_leading_slash(self):
+        import subprocess
+        import sys
+        for value, expected in (('', ''), ('/', ''), ('wirelog', '/wirelog'), ('/wirelog/', '/wirelog'),
+                                ('ship/wirelog', '/ship/wirelog')):
+            with self.subTest(value):
+                script = ('from wwdb_proj import settings as s; '
+                          'print(s.URL_PREFIX, s.FORCE_SCRIPT_NAME, s.STATIC_URL, s.MEDIA_URL, s.SESSION_COOKIE_PATH)')
+                out = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
+                                     env={**os.environ, 'WIRELOG_URL_PREFIX': value}).stdout.split()
+                if expected:
+                    self.assertEqual(out, [expected, expected, f'{expected}/static/', f'{expected}/media/', f'{expected}/'])
+                else:
+                    self.assertEqual(out, ['None', '/static/', '/media/', '/'])
+
+    def test_wsgi_takes_the_prefix_off_when_its_there(self):
+        from wwdb_proj.wsgi import under_prefix
+        seen = []
+        app = under_prefix(lambda environ, start_response: seen.append(
+            (environ['SCRIPT_NAME'], environ['PATH_INFO'])), '/wirelog')
+        for path in ('/wirelog/wwdb/home/', '/wwdb/home/', '/wirelog', '/wirelogger/'):
+            app({'PATH_INFO': path}, None)
+        self.assertEqual(seen, [('/wirelog', '/wwdb/home/'), ('/wirelog', '/wwdb/home/'),
+                                ('/wirelog', '/'), ('/wirelog', '/wirelogger/')])
+
+    @override_settings(FORCE_SCRIPT_NAME='/wirelog', STATIC_URL='/wirelog/static/')
+    def test_every_url_wirelog_makes_starts_with_it(self):
+        from django.urls import set_script_prefix
+        # Django's WSGI handler sets it from FORCE_SCRIPT_NAME on each request; the test client doesn't
+        set_script_prefix('/wirelog/')
+        self.addCleanup(set_script_prefix, '/')
+        response = self.client.get('/wwdb/configuration/cruiseadd/')  # as wsgi.py hands it on
+        self.assertEqual(response['Location'], '/wirelog/accounts/login/?next=/wirelog/wwdb/configuration/cruiseadd/')
+        self.client.force_login(User.objects.create_superuser('admin', password='x'))
+        page = self.client.get('/wwdb/home/').content.decode()
+        self.assertIn('href="/wirelog/wwdb/', page)
+        self.assertIn('/wirelog/static/', page)
+        links = re.findall(r'(?:href|src|action|data-[a-z-]+)="(/[^"]*)"', page)
+        self.assertTrue(links)
+        self.assertEqual([link for link in links if not link.startswith('/wirelog/')], [])
+        self.assertEqual(self.client.get('/')['Location'], '/wirelog/wwdb/home/')
+
+
 class DeploymentTests(SimpleTestCase):
     """The two installs (README): Docker with compose.prod.yaml, and stand-alone with the
     systemd services in systemd/. The status reporter checks whichever is in use."""

@@ -233,13 +233,20 @@ USE_TZ = False
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/4.0/howto/static-files/
 
-STATIC_URL = '/static/'
+# Served under a sub-path (WIRELOG_URL_PREFIX, e.g. /wirelog): every URL WireLog makes starts
+# with it. wsgi.py takes it off the requests that carry it.
+URL_PREFIX = '/' + env('WIRELOG_URL_PREFIX').strip('/') if env('WIRELOG_URL_PREFIX').strip('/') else ''
+FORCE_SCRIPT_NAME = URL_PREFIX or None
+# Its cookies only for its own path, beside other sites on the same server name
+SESSION_COOKIE_PATH = CSRF_COOKIE_PATH = f'{URL_PREFIX}/'
+
+STATIC_URL = f'{URL_PREFIX}/static/'
 STATIC_ROOT = os.path.join(BASE_DIR, 'root')
 STATICFILES_DIRS =[
     os.path.join(BASE_DIR / 'static'),
     ]
 
-MEDIA_URL = '/media/'
+MEDIA_URL = f'{URL_PREFIX}/media/'
 MEDIA_ROOT = BASE_DIR / 'persistent' / 'media'
 
 # Default primary key field type
